@@ -1,0 +1,191 @@
+"""Jobs API：创建/查询/运行/删除/进度/结果/列表，对应 PipelineManager。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.pipeline.manager import get_manager, JobStatus
+from src.web.schemas.common import ApiErrorDetail
+from src.web.schemas.jobs_api import (
+    DeleteJobResponse,
+    JobCreateResponse,
+    JobListResponse,
+    JobProgressResponse,
+    JobRecord,
+    StartPipelineResponse,
+)
+
+router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
+
+_JOB_NOT_FOUND = {
+    "description": "任务不存在",
+    "model": ApiErrorDetail,
+}
+
+
+class JobCreateRequest(BaseModel):
+    """创建任务请求体；示例放在模型级 ``json_schema_extra``，避免逐字段 ``Field(examples=…)`` 在部分环境下污染 OpenAPI 序列化。"""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "video_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "target_lang": "zh",
+                    "priority": 5,
+                    "pipeline_params": None,
+                },
+                {
+                    "video_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "target_lang": "zh",
+                    "priority": 5,
+                    "pipeline_params": {"publish_to_platform": True},
+                },
+            ]
+        }
+    )
+
+    video_url: str
+    target_lang: str
+    priority: int = Field(default=5, ge=0, le=10)
+    pipeline_params: dict[str, Any] | None = Field(
+        default=None,
+        description="可选管线参数（如 publish_to_platform）；在 JSON 中可显式写 null。",
+    )
+
+
+@router.post(
+    "",
+    summary="创建任务",
+    description=(
+        "若已存在相同 `video_url` 的任务，直接返回该任务的 `job_id` 与当前 `status`；"
+        "否则新建（`queued`）。需再调用「启动管线」才会执行；`pipeline_params` 可选。"
+    ),
+    response_model=JobCreateResponse,
+)
+async def create_job(body: JobCreateRequest) -> JobCreateResponse:
+    data = await get_manager().create_job(
+        video_url=body.video_url,
+        target_lang=body.target_lang,
+        priority=body.priority,
+        pipeline_params=body.pipeline_params,
+    )
+    return JobCreateResponse.model_validate(data)
+
+
+@router.get(
+    "/{job_id}",
+    summary="查询任务",
+    description=(
+        "返回单条任务当前状态与元数据；在可解析 `pipeline_summary` 时可能含 `publish_data`（便于仅发布重试）。"
+        "不含完整管线大字段（如整段 ASR）。"
+    ),
+    response_model=JobRecord,
+    responses={404: _JOB_NOT_FOUND},
+)
+async def get_job(job_id: str) -> JobRecord:
+    data = await get_manager().get_job(job_id)
+    return JobRecord.model_validate(data)
+
+
+@router.post(
+    "/{job_id}/run",
+    summary="启动管线",
+    description=(
+        "将任务放入单 worker 队列串行执行（全量翻译或仅发布等由管理器根据磁盘结果推断 `run_mode`）。"
+        "若已有任务在跑，本任务会排队；若已在队列或正在运行则 **409**。"
+    ),
+    response_model=StartPipelineResponse,
+    responses={
+        404: _JOB_NOT_FOUND,
+        409: {
+            "description": "任务正在执行中，或已在队列中",
+            "model": ApiErrorDetail,
+        },
+    },
+)
+async def run_pipeline(job_id: str) -> StartPipelineResponse:
+    data = await get_manager().start_pipeline(job_id)
+    return StartPipelineResponse.model_validate(data)
+
+
+@router.delete(
+    "/{job_id}",
+    summary="停止并删除任务",
+    description=(
+        "未在运行时：取消并删除库记录。"
+        "正在运行时：标记取消并在当前步骤结束后删除（见返回体 `cancel_requested` / `purge_scheduled`）。"
+    ),
+    response_model=DeleteJobResponse,
+    responses={404: _JOB_NOT_FOUND},
+)
+async def delete_job(job_id: str) -> DeleteJobResponse:
+    data = await get_manager().delete_job(job_id)
+    return DeleteJobResponse.model_validate(data)
+
+
+@router.get(
+    "/{job_id}/progress",
+    summary="进度",
+    description=(
+        "轻量进度摘要（非 SSE）。`progress_pct` 为粗粒度占位：running≈50%、succeeded=100%，其余为 0；"
+        "详细阶段见任务状态与 `message`。"
+    ),
+    response_model=JobProgressResponse,
+    responses={404: _JOB_NOT_FOUND},
+)
+async def get_progress(job_id: str) -> JobProgressResponse:
+    job = await get_manager().get_job(job_id)
+    status = str(job["status"])
+    if status == JobStatus.SUCCEEDED:
+        pct = 100.0
+    elif status == JobStatus.RUNNING:
+        pct = round(float(job.get("progress") or 0.0) * 100, 1)
+    else:
+        pct = 0.0
+    return JobProgressResponse(
+        job_id=job_id,
+        status=status,
+        publish_status=job.get("publish_status"),
+        publish_error=job.get("publish_error"),
+        progress_pct=pct,
+        message=job.get("progress_message") or job.get("error_msg"),
+    )
+
+
+@router.get(
+    "/{job_id}/result",
+    summary="结果（已结束才返回）",
+    description=(
+        "仅当状态为 `succeeded` 或 `failed` 时返回与「查询任务」相同形状的记录；"
+        "否则 **409**（任务尚未结束）。"
+    ),
+    response_model=JobRecord,
+    responses={
+        404: _JOB_NOT_FOUND,
+        409: {"description": "任务尚未结束（queued / running 等）", "model": ApiErrorDetail},
+    },
+)
+async def get_result(job_id: str) -> JobRecord:
+    job = await get_manager().get_job(job_id)
+    if job["status"] not in (JobStatus.SUCCEEDED, JobStatus.FAILED):
+        raise HTTPException(409, "任务尚未结束")
+    return JobRecord.model_validate(job)
+
+
+@router.get(
+    "",
+    summary="任务列表",
+    description="分页列出任务；`status` 可过滤（与库内 `jobs.status` 一致，如 queued/running/succeeded/failed）。",
+    response_model=JobListResponse,
+)
+async def list_jobs(
+    status: str | None = Query(default=None, description="按状态过滤，不传则全部"),
+    page: int = Query(default=1, ge=1, description="页码，从 1 起"),
+    page_size: int = Query(default=20, ge=1, le=200, description="每页条数，最大 200"),
+) -> JobListResponse:
+    data = await get_manager().list_jobs(status=status, page=page, page_size=page_size)
+    return JobListResponse.model_validate(data)
