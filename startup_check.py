@@ -37,7 +37,7 @@ def _run_checks(mode: str = "quick") -> None:
     from src.engines.demucs_engine import DemucsEngine
     from src.engines.speaker_engine import SpeakerEngine
     from src.engines.whisperx_engine import WhisperXEngine
-    from src.engines.indextts2_engine import IndexTTS2Engine
+    from src.engines.cosyvoice2_engine import CosyVoice2Engine
     from src.engines.rife_engine import RifeEngine
     from src.engines.llm_general_engine import LLMGeneralEngine
 
@@ -62,7 +62,7 @@ def _run_checks(mode: str = "quick") -> None:
             ("DemucsEngine", lambda: _load_only(DemucsEngine)),
             ("SpeakerEngine", lambda: _load_only(SpeakerEngine)),
             ("WhisperXEngine", lambda: _load_only(WhisperXEngine)),
-            ("IndexTTS2Engine", lambda: _load_only(IndexTTS2Engine)),
+            ("CosyVoice2Engine", lambda: _load_only(CosyVoice2Engine)),
             ("RifeEngine", lambda: _load_only(RifeEngine)),
             ("LLMGeneralEngine", lambda: _load_only(LLMGeneralEngine)),
         ]
@@ -70,7 +70,7 @@ def _run_checks(mode: str = "quick") -> None:
             ("DemucsEngine", lambda: _run_once(DemucsEngine, lambda e: e.infer(wav, output_dir=t))),
             ("SpeakerEngine", lambda: _run_once(SpeakerEngine, lambda e: e.infer(wav, num_speakers=1))),
             ("WhisperXEngine", lambda: _run_once(WhisperXEngine, lambda e: e.infer(wav, language="en"))),
-            ("IndexTTS2Engine", lambda: _run_once(IndexTTS2Engine, lambda e: e.infer("你好", reference_audio=wav, output_dir=t))),
+            ("CosyVoice2Engine", lambda: _run_once(CosyVoice2Engine, lambda e: e.infer("你好", reference_audio=wav, output_dir=t))),
             ("RifeEngine", lambda: _run_once(RifeEngine, lambda e: e.infer(vid_in, vid_out, speed_ratio=1.0))),
             ("LLMGeneralEngine", lambda: _run_once(LLMGeneralEngine, lambda e: e.infer("hello"))),
         ]
