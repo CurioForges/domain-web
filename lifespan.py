@@ -172,6 +172,12 @@ async def lifespan(app: "FastAPI") -> AsyncGenerator[None, None]:
 
     monitor_task = asyncio.create_task(_monitor_scheduler_loop(), name="monitor_scheduler")
     subtitle_task = asyncio.create_task(_subtitle_sync_loop(), name="subtitle_sync")
+    db_flush_task: asyncio.Task[None] | None = None
+    _db_handler = logger.get_db_handler()
+    if _db_handler is not None:
+        db_flush_task = asyncio.create_task(
+            _db_handler.start_periodic_flush(), name="db_log_flush"
+        )
     if force_poll_on_startup:
         try:
             startup_result = await poll_due_channels_once(
@@ -204,20 +210,41 @@ async def lifespan(app: "FastAPI") -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
+        # 1. 取消所有后台任务（含 pipeline worker）
         monitor_task.cancel()
         subtitle_task.cancel()
-        try:
-            await monitor_task
-        except asyncio.CancelledError:
-            pass
-        try:
-            await subtitle_task
-        except asyncio.CancelledError:
-            pass
-        if _bgutil_proc is not None and _bgutil_proc.poll() is None:
-            _bgutil_proc.terminate()
-            logger.info("bgutil POT 服务已停止", layer="PIPELINE", component="BGUtil")
+        if db_flush_task is not None:
+            db_flush_task.cancel()
+        from src.pipeline import get_manager as _get_pipeline_manager
+        _pipeline_mgr = _get_pipeline_manager()
+        if _pipeline_mgr._worker is not None and not _pipeline_mgr._worker.done():
+            _pipeline_mgr._worker.cancel()
+
+        # 2. 等待各任务退出
+        for _t in [monitor_task, subtitle_task, db_flush_task, _pipeline_mgr._worker]:
+            if _t is None:
+                continue
+            try:
+                await _t
+            except (asyncio.CancelledError, Exception):
+                pass
+
+        # 3. 停止 Rich / 恢复终端（在写最后一条日志之前）
+        logger.shutdown_console()
+
+        # 4. 写最终日志 + flush DB buffer（DB 还没关）
+        logger.info("web layer shutdown", layer="INTERACTION", component="Web")
+        if _db_handler is not None:
+            try:
+                await _db_handler._flush()
+            except Exception:
+                pass
+
+        # 5. 关闭 DB 连接
         mgr = get_db_manager()
         if mgr:
             await mgr.close()
-        logger.info("web layer shutdown", layer="INTERACTION", component="Web")
+
+        # 6. 停止外部子进程
+        if _bgutil_proc is not None and _bgutil_proc.poll() is None:
+            _bgutil_proc.terminate()
