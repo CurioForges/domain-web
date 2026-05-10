@@ -68,7 +68,10 @@ async def _http_create_and_run_job(video_url: str, *, channel_id: str | None = N
             if not job_id:
                 return None
             r2 = await client.post(f"{base}/api/v1/jobs/{job_id}/run", headers=headers)
-            r2.raise_for_status()
+            if r2.status_code == 409:
+                logger.debug("监控 auto_job /run 409（任务已在执行或队列中） job_id=%s", job_id, layer="MONITOR", component="Monitor")
+            else:
+                r2.raise_for_status()
         return job_id
     except Exception as e:  # noqa: BLE001
         logger.error("监控 auto_job HTTP 失败 err=%s", e, layer="MONITOR", component="Monitor")
