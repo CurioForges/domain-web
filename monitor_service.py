@@ -413,7 +413,7 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
             detail="未找到 YouTube 凭据：请先走 /api/auth/youtube 完成 OAuth，或设置环境变量 YOUTUBE_API_KEY",
         )
 
-    logger.info(
+    logger.debug(
         "监控 拉取 YouTube 最近视频 channel_id=%s max_results=%s auth=%s",
         channel_id,
         max_results,
@@ -546,7 +546,7 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
         component="MonitorDB",
     )
 
-    logger.info(
+    logger.debug(
         "YouTube 频道轮询完成 channel=%s inserted=%s updated=%s refreshed=%s",
         channel_id,
         inserted,

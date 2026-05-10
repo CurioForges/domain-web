@@ -113,7 +113,7 @@ async def lifespan(app: "FastAPI") -> AsyncGenerator[None, None]:
                 result = await poll_due_channels_once(max_results=scheduler_max_results)
                 due = int(result.get("channels_due") or 0)
                 if due > 0:
-                    logger.info(
+                    logger.debug(
                         "频道监控后台轮询完成 due=%s polled=%s failed=%s inserted=%s updated=%s",
                         due,
                         result.get("channels_polled"),
