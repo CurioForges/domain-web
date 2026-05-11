@@ -206,7 +206,12 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     startup_check_mode = str(startup_check_cfg.get("mode", "quick") or "quick")
     from src.web.startup_check import run_startup_check_async
     run_startup_check_async(enabled=startup_check_enabled, mode=startup_check_mode)
-    logger.info("web layer ready", layer="INTERACTION", component="Web")
+    try:
+        from importlib.metadata import version as _pkg_version
+        _ver = _pkg_version("gcp")
+    except Exception:
+        _ver = "unknown"
+    logger.info("web layer ready version=%s", _ver, layer="INTERACTION", component="Web")
     try:
         yield
     finally:
