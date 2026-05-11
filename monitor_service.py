@@ -509,12 +509,13 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
                 pub_dt = datetime.fromisoformat(pub_raw.replace("Z", "+00:00"))
             except Exception:
                 pub_dt = None
-        video_duration = int(stats.get("duration_sec") or 0)
         live_type = str(stats.get("live_broadcast_content") or "none")
-        # 预约直播：内容尚不存在（duration=0），不触发任务，仅入库留存 video_id
-        is_live_stream = live_type in ("live", "upcoming") and video_duration == 0
+        if live_type in ("live", "upcoming"):
+            # 静默跳过：直播/预约视频尚未公开，变为 none 后下一轮作为新视频正常处理
+            continue
 
-        created, premiered = await monitor_repository.upsert_video(
+        video_duration = int(stats.get("duration_sec") or 0)
+        created = await monitor_repository.upsert_video(
             video_id=vid,
             channel_id=channel_id,
             title=str(stats.get("title") or item.get("title") or ""),
@@ -527,40 +528,22 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
         )
         if created:
             inserted += 1
-        else:
-            updated += 1
-
-        # 触发条件：全新普通视频 或 预约视频刚发布（premiered）
-        trigger_job = (created and live_type == "none") or premiered
-        if channel_auto_job and not is_first_poll:
-            if not trigger_job:
-                if created and live_type in ("live", "upcoming"):
-                    label = "预约直播" if is_live_stream else "预约视频（尚未发布）"
+            if channel_auto_job and not is_first_poll:
+                if video_duration > 1800:
                     logger.info(
-                        "auto_job 跳过：%s video_id=%s",
-                        label, vid,
+                        "auto_job 跳过：视频时长超过 30 分钟 video_id=%s duration=%s",
+                        vid, video_duration,
                         layer="MONITOR", component="Monitor",
                     )
-            elif is_live_stream:
-                pass  # 不应到达（premiered 时 live_type 已为 none）
-            elif video_duration > 1800:
-                logger.info(
-                    "auto_job 跳过：视频时长超过 30 分钟 video_id=%s duration=%s",
-                    vid, video_duration,
-                    layer="MONITOR", component="Monitor",
-                )
-            else:
-                if premiered:
-                    logger.info(
-                        "auto_job 触发：预约视频已发布 video_id=%s",
-                        vid, layer="MONITOR", component="Monitor",
+                else:
+                    job_id = await _http_create_and_run_job(
+                        _youtube_watch_url(vid),
+                        channel_id=channel_id,
                     )
-                job_id = await _http_create_and_run_job(
-                    _youtube_watch_url(vid),
-                    channel_id=channel_id,
-                )
-                if job_id:
-                    await monitor_repository.set_watched_video_job_id(vid, job_id)
+                    if job_id:
+                        await monitor_repository.set_watched_video_job_id(vid, job_id)
+        else:
+            updated += 1
 
     await monitor_repository.touch_channel_polled_at(channel_id, now)
     logger.info(
