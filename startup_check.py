@@ -33,6 +33,11 @@ def _check_ffmpeg_binary() -> None:
     FfmpegTool.run(["-version"], show_progress=False)
 
 
+def _check_spacy_models() -> None:
+    from src.engines.split_predictor import preload_models
+    preload_models()
+
+
 def _run_checks(mode: str = "quick") -> None:
     from src.engines.demucs_engine import DemucsEngine
     from src.engines.speaker_engine import SpeakerEngine
@@ -59,6 +64,7 @@ def _run_checks(mode: str = "quick") -> None:
 
         quick_checks: list[tuple[str, Any]] = [
             ("FFmpeg", _check_ffmpeg_binary),
+            ("SpaCyModels", _check_spacy_models),
             ("DemucsEngine", lambda: _load_only(DemucsEngine)),
             ("SpeakerEngine", lambda: _load_only(SpeakerEngine)),
             ("WhisperXEngine", lambda: _load_only(WhisperXEngine)),

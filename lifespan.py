@@ -217,6 +217,7 @@ async def lifespan(app: "FastAPI") -> AsyncGenerator[None, None]:
             db_flush_task.cancel()
         from src.pipeline import get_manager as _get_pipeline_manager
         _pipeline_mgr = _get_pipeline_manager()
+        _pipeline_mgr.cancel_all_running()
         if _pipeline_mgr._worker is not None and not _pipeline_mgr._worker.done():
             _pipeline_mgr._worker.cancel()
 
