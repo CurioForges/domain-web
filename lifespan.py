@@ -207,8 +207,9 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     from src.web.startup_check import run_startup_check_async
     run_startup_check_async(enabled=startup_check_enabled, mode=startup_check_mode)
     try:
-        from importlib.metadata import version as _pkg_version
-        _ver = _pkg_version("gcp")
+        import tomllib
+        _pyproject = Path(__file__).parent.parent.parent / "pyproject.toml"
+        _ver = tomllib.loads(_pyproject.read_text())["project"]["version"]
     except Exception:
         _ver = "unknown"
     logger.info("web layer ready version=%s", _ver, layer="INTERACTION", component="Web")
