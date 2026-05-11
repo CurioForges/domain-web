@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import subprocess
-import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, AsyncGenerator
@@ -71,7 +71,7 @@ def _start_bgutil_server(cfg: dict) -> "subprocess.Popen | None":
 
 
 @asynccontextmanager
-async def lifespan(app: "FastAPI") -> AsyncGenerator[None, None]:
+async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     cfg = get_config()
     log_cfg = cfg.get("logger") or cfg.get("logging") or {}
     logger.setup(
@@ -217,7 +217,6 @@ async def lifespan(app: "FastAPI") -> AsyncGenerator[None, None]:
             db_flush_task.cancel()
         from src.pipeline import get_manager as _get_pipeline_manager
         _pipeline_mgr = _get_pipeline_manager()
-        _pipeline_mgr.cancel_all_running()
         if _pipeline_mgr._worker is not None and not _pipeline_mgr._worker.done():
             _pipeline_mgr._worker.cancel()
 
@@ -249,3 +248,6 @@ async def lifespan(app: "FastAPI") -> AsyncGenerator[None, None]:
         # 6. 停止外部子进程
         if _bgutil_proc is not None and _bgutil_proc.poll() is None:
             _bgutil_proc.terminate()
+
+        # 7. 强制终止进程——DB 已关，daemon 线程（含 GPU 推理）随进程立即退出
+        os._exit(0)
