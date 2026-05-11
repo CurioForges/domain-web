@@ -27,6 +27,13 @@ class JobRecord(BaseModel):
     published_at: str | None = None
     publish_error: str | None = None
     publish_payload: dict[str, Any] | None = None
+    channel_id: str | None = None
+    connection_id: str | None = None
+    subtitle_status: str = "pending"
+    pipeline_params: dict[str, Any] | None = None
+    cover_url: str | None = None
+    progress: float = 0.0
+    progress_message: str = ""
     created_at: str | None = None
     updated_at: str | None = None
     publish_data: dict[str, Any] | None = Field(

@@ -253,6 +253,7 @@ async def add_channel_config(
     channel_name: str | None,
     auto_job: bool,
     poll_interval: int,
+    max_duration: str | int = "all",
 ) -> dict[str, Any]:
     db = get_db_manager()
     if db is None:
@@ -282,11 +283,13 @@ async def add_channel_config(
     )
     final_name = (channel_name or "").strip() or resolved_name
     now = datetime.now(timezone.utc)
+    max_duration_minutes: int | None = None if max_duration == "all" else int(max_duration)
     await monitor_repository.upsert_channel(
         channel_id=cid,
         channel_name=final_name or None,
         auto_job=auto_job,
         poll_interval=poll_interval,
+        max_duration_minutes=max_duration_minutes,
         added_at=now,
     )
     logger.info(
@@ -479,6 +482,7 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
     inserted = 0
     updated = 0
     channel_auto_job = await monitor_repository.get_channel_auto_job(channel_id)
+    channel_max_duration_minutes = await monitor_repository.get_channel_max_duration_minutes(channel_id)
     last_polled = await monitor_repository.get_channel_last_polled(channel_id)
     is_first_poll = last_polled is None
 
@@ -529,10 +533,11 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
         if created:
             inserted += 1
             if channel_auto_job and not is_first_poll:
-                if video_duration > 1800:
+                max_sec = channel_max_duration_minutes * 60 if channel_max_duration_minutes is not None else None
+                if max_sec is not None and video_duration > max_sec:
                     logger.info(
-                        "auto_job 跳过：视频时长超过 30 分钟 video_id=%s duration=%s",
-                        vid, video_duration,
+                        "auto_job 跳过：视频时长超过限制 video_id=%s duration=%s max_minutes=%s",
+                        vid, video_duration, channel_max_duration_minutes,
                         layer="MONITOR", component="Monitor",
                     )
                 else:

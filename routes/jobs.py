@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.pipeline.manager import get_manager, JobStatus
@@ -174,6 +176,35 @@ async def get_result(job_id: str) -> JobRecord:
     if job["status"] not in (JobStatus.SUCCEEDED, JobStatus.FAILED):
         raise HTTPException(409, "任务尚未结束")
     return JobRecord.model_validate(job)
+
+
+@router.get(
+    "/{job_id}/cover",
+    summary="封面图片",
+    description="返回任务封面缩略图（640px 宽 JPEG）；原图用于发布，此端口返回压缩版。任务未完成或无封面时 404。",
+    responses={404: _JOB_NOT_FOUND},
+)
+async def get_cover(job_id: str) -> FileResponse:
+    final_dir = Path("data") / "jobs" / job_id / "final"
+    cover = final_dir / "cover.jpg"
+    if not cover.exists():
+        raise HTTPException(status_code=404, detail="封面不存在")
+    thumb = final_dir / "cover_thumb.jpg"
+    if not thumb.exists():
+        import asyncio, subprocess
+        await asyncio.to_thread(
+            subprocess.run,
+            [
+                "ffmpeg", "-y", "-i", str(cover),
+                "-vf", "scale=640:-1",
+                "-q:v", "8",
+                str(thumb),
+            ],
+            capture_output=True,
+        )
+        if not thumb.exists():
+            return FileResponse(str(cover), media_type="image/jpeg")
+    return FileResponse(str(thumb), media_type="image/jpeg")
 
 
 @router.get(

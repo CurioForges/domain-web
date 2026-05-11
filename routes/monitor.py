@@ -26,7 +26,8 @@ class ChannelAddRequest(BaseModel):
             "example": {
                 "channel": "https://www.youtube.com/@matthew_berman",
                 "auto_job": True,
-                "poll_interval": 3600,
+                "poll_interval": 300,
+                "max_duration": 30,
             }
         }
     )
@@ -34,13 +35,14 @@ class ChannelAddRequest(BaseModel):
     channel: str = Field(description="YouTube 频道 URL / @handle / UC频道ID，后台自动解析")
     channel_name: str | None = None
     auto_job: bool = False
-    poll_interval: int = Field(default=3600, ge=60, le=86400)
+    poll_interval: int = Field(default=300, ge=60, le=86400, description="自动轮询间隔，单位秒，范围 60-86400（1天）")
+    max_duration: str | int = Field(default="all", description="auto_job 时长上限：\"all\" 无限制，整数为分钟数")
 
 
 @router.post(
     "/channels",
     summary="新增监控频道",
-    description="新增一个 YouTube 频道到监控列表（已存在则更新配置）。",
+    description="新增一个 YouTube 频道到监控列表（已存在则更新配置）。`max_duration` 限制 auto_job 触发的最大视频时长，`\"all\"` 表示不限制，整数为分钟数。",
 )
 async def add_channel(body: ChannelAddRequest) -> dict:
     return await add_channel_config(
@@ -48,6 +50,7 @@ async def add_channel(body: ChannelAddRequest) -> dict:
         channel_name=body.channel_name,
         auto_job=body.auto_job,
         poll_interval=body.poll_interval,
+        max_duration=body.max_duration,
     )
 
 
