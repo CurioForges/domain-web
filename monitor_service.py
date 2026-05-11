@@ -522,8 +522,15 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
         if created:
             inserted += 1
             video_duration = int(stats.get("duration_sec") or 0)
+            live_type = str(stats.get("live_broadcast_content") or "none")
             if channel_auto_job and not is_first_poll:
-                if video_duration > 1800:
+                if live_type in ("live", "upcoming"):
+                    logger.info(
+                        "auto_job 跳过：直播/预约视频 video_id=%s live_broadcast_content=%s",
+                        vid, live_type,
+                        layer="MONITOR", component="Monitor",
+                    )
+                elif video_duration > 1800:
                     logger.info(
                         "auto_job 跳过：视频时长超过 30 分钟 video_id=%s duration=%s",
                         vid, video_duration,
