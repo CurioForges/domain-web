@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, AsyncGenerator
 from src.common import logger
 from src.common import get_config
 from src.datastore import get_db_manager, init_db_manager
-from src.pipeline.subtitle_sync import sync_pending_subtitles
 from src.web.config_keys import resolve_api_keys
 from src.web.monitor_service import poll_due_channels_once
 
@@ -134,44 +133,9 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
                 )
             await asyncio.sleep(scheduler_tick_sec)
 
-    subtitle_tick_sec = int(monitor_cfg.get("subtitle_sync_tick_sec", 600) or 600)
-    subtitle_tick_sec = max(120, subtitle_tick_sec)
-
-    async def _subtitle_sync_loop() -> None:
-        logger.info(
-            "字幕补传后台任务已启动 tick=%ss",
-            subtitle_tick_sec,
-            layer="PLATFORM",
-            component="SubtitleSync",
-        )
-        while True:
-            await asyncio.sleep(subtitle_tick_sec)
-            try:
-                result = await sync_pending_subtitles()
-                if result.get("checked", 0) > 0:
-                    logger.info(
-                        "字幕补传轮询完成 checked=%s uploaded=%s failed=%s skipped=%s",
-                        result.get("checked"),
-                        result.get("uploaded"),
-                        result.get("failed"),
-                        result.get("skipped"),
-                        layer="PLATFORM",
-                        component="SubtitleSync",
-                    )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                logger.error(
-                    "字幕补传轮询异常 err=%s",
-                    exc,
-                    layer="PLATFORM",
-                    component="SubtitleSync",
-                )
-
     _bgutil_proc = _start_bgutil_server(cfg)
 
     monitor_task = asyncio.create_task(_monitor_scheduler_loop(), name="monitor_scheduler")
-    subtitle_task = asyncio.create_task(_subtitle_sync_loop(), name="subtitle_sync")
     db_flush_task: asyncio.Task[None] | None = None
     _db_handler = logger.get_db_handler()
     if _db_handler is not None:
@@ -218,7 +182,6 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     finally:
         # 1. 取消所有后台任务（含 pipeline worker）
         monitor_task.cancel()
-        subtitle_task.cancel()
         if db_flush_task is not None:
             db_flush_task.cancel()
         from src.pipeline import get_manager as _get_pipeline_manager
@@ -227,7 +190,7 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
             _pipeline_mgr._worker.cancel()
 
         # 2. 等待各任务退出
-        for _t in [monitor_task, subtitle_task, db_flush_task, _pipeline_mgr._worker]:
+        for _t in [monitor_task, db_flush_task, _pipeline_mgr._worker]:
             if _t is None:
                 continue
             try:
