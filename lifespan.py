@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, AsyncGenerator
 from src.common import logger
 from src.common import get_config
 from src.datastore import get_db_manager, init_db_manager
-from src.pipeline.subtitle_sync import sync_pending_subtitles
 from src.web.config_keys import resolve_api_keys
 from src.web.monitor_service import poll_due_channels_once
 
@@ -36,6 +35,41 @@ def _bridge_fastapi_loggers_to_project_logger() -> None:
         lg.handlers = list(src_logger.handlers)
         lg.setLevel(src_logger.level)
         lg.propagate = False
+
+
+def _unload_ollama_models(cfg: dict) -> None:
+    """卸载 Ollama 当前挂载的所有模型，释放 GPU 显存。
+
+    在服务启动时调用，确保 Demucs / WhisperX 等重型推理引擎上卡前
+    Ollama 不占用显存。如果 Ollama 未运行或无挂载模型则静默跳过。
+    """
+    try:
+        import httpx
+        host = (cfg.get("ollama") or {}).get("host", "http://localhost:11434")
+        resp = httpx.get(f"{host}/api/ps", timeout=3.0)
+        if resp.status_code != 200:
+            return
+        models: list[dict] = resp.json().get("models") or []
+        if not models:
+            return
+        for m in models:
+            name = m.get("name") or m.get("model") or ""
+            if not name:
+                continue
+            httpx.post(
+                f"{host}/api/generate",
+                json={"model": name, "keep_alive": 0},
+                timeout=15.0,
+            )
+            logger.info(
+                "Ollama 模型已卸载 model=%s", name,
+                layer="INTERACTION", component="Web",
+            )
+    except Exception as exc:
+        logger.debug(
+            "Ollama 模型卸载跳过（未运行或无挂载）err=%s", exc,
+            layer="INTERACTION", component="Web",
+        )
 
 
 def _start_bgutil_server(cfg: dict) -> "subprocess.Popen | None":
@@ -87,6 +121,8 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     )
     await db.init_db()
 
+    _unload_ollama_models(cfg)
+
     if not resolve_api_keys(cfg):
         logger.warning(
             "未配置 API Key（[api].api_keys 或 [server].api_key），受保护路由将全部 401",
@@ -113,7 +149,7 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
                 result = await poll_due_channels_once(max_results=scheduler_max_results)
                 due = int(result.get("channels_due") or 0)
                 if due > 0:
-                    logger.debug(
+                    logger.info(
                         "频道监控后台轮询完成 due=%s polled=%s failed=%s inserted=%s updated=%s",
                         due,
                         result.get("channels_polled"),
@@ -134,44 +170,9 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
                 )
             await asyncio.sleep(scheduler_tick_sec)
 
-    subtitle_tick_sec = int(monitor_cfg.get("subtitle_sync_tick_sec", 600) or 600)
-    subtitle_tick_sec = max(120, subtitle_tick_sec)
-
-    async def _subtitle_sync_loop() -> None:
-        logger.info(
-            "字幕补传后台任务已启动 tick=%ss",
-            subtitle_tick_sec,
-            layer="PLATFORM",
-            component="SubtitleSync",
-        )
-        while True:
-            await asyncio.sleep(subtitle_tick_sec)
-            try:
-                result = await sync_pending_subtitles()
-                if result.get("checked", 0) > 0:
-                    logger.info(
-                        "字幕补传轮询完成 checked=%s uploaded=%s failed=%s skipped=%s",
-                        result.get("checked"),
-                        result.get("uploaded"),
-                        result.get("failed"),
-                        result.get("skipped"),
-                        layer="PLATFORM",
-                        component="SubtitleSync",
-                    )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                logger.error(
-                    "字幕补传轮询异常 err=%s",
-                    exc,
-                    layer="PLATFORM",
-                    component="SubtitleSync",
-                )
-
     _bgutil_proc = _start_bgutil_server(cfg)
 
     monitor_task = asyncio.create_task(_monitor_scheduler_loop(), name="monitor_scheduler")
-    subtitle_task = asyncio.create_task(_subtitle_sync_loop(), name="subtitle_sync")
     db_flush_task: asyncio.Task[None] | None = None
     _db_handler = logger.get_db_handler()
     if _db_handler is not None:
@@ -218,7 +219,6 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     finally:
         # 1. 取消所有后台任务（含 pipeline worker）
         monitor_task.cancel()
-        subtitle_task.cancel()
         if db_flush_task is not None:
             db_flush_task.cancel()
         from src.pipeline import get_manager as _get_pipeline_manager
@@ -227,7 +227,7 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
             _pipeline_mgr._worker.cancel()
 
         # 2. 等待各任务退出
-        for _t in [monitor_task, subtitle_task, db_flush_task, _pipeline_mgr._worker]:
+        for _t in [monitor_task, db_flush_task, _pipeline_mgr._worker]:
             if _t is None:
                 continue
             try:
