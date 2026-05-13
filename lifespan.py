@@ -37,6 +37,41 @@ def _bridge_fastapi_loggers_to_project_logger() -> None:
         lg.propagate = False
 
 
+def _unload_ollama_models(cfg: dict) -> None:
+    """卸载 Ollama 当前挂载的所有模型，释放 GPU 显存。
+
+    在服务启动时调用，确保 Demucs / WhisperX 等重型推理引擎上卡前
+    Ollama 不占用显存。如果 Ollama 未运行或无挂载模型则静默跳过。
+    """
+    try:
+        import httpx
+        host = (cfg.get("ollama") or {}).get("host", "http://localhost:11434")
+        resp = httpx.get(f"{host}/api/ps", timeout=3.0)
+        if resp.status_code != 200:
+            return
+        models: list[dict] = resp.json().get("models") or []
+        if not models:
+            return
+        for m in models:
+            name = m.get("name") or m.get("model") or ""
+            if not name:
+                continue
+            httpx.post(
+                f"{host}/api/generate",
+                json={"model": name, "keep_alive": 0},
+                timeout=15.0,
+            )
+            logger.info(
+                "Ollama 模型已卸载 model=%s", name,
+                layer="INTERACTION", component="Web",
+            )
+    except Exception as exc:
+        logger.debug(
+            "Ollama 模型卸载跳过（未运行或无挂载）err=%s", exc,
+            layer="INTERACTION", component="Web",
+        )
+
+
 def _start_bgutil_server(cfg: dict) -> "subprocess.Popen | None":
     """启动 bgutil POT 服务（tools/bgutil-server/server/build/main.js）。"""
     yt_cfg = cfg.get("youtube_ingest") or {}
@@ -86,6 +121,8 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     )
     await db.init_db()
 
+    _unload_ollama_models(cfg)
+
     if not resolve_api_keys(cfg):
         logger.warning(
             "未配置 API Key（[api].api_keys 或 [server].api_key），受保护路由将全部 401",
@@ -112,7 +149,7 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
                 result = await poll_due_channels_once(max_results=scheduler_max_results)
                 due = int(result.get("channels_due") or 0)
                 if due > 0:
-                    logger.debug(
+                    logger.info(
                         "频道监控后台轮询完成 due=%s polled=%s failed=%s inserted=%s updated=%s",
                         due,
                         result.get("channels_polled"),

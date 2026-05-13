@@ -547,6 +547,11 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
                     )
                     if job_id:
                         await monitor_repository.set_watched_video_job_id(vid, job_id)
+                        logger.info(
+                            "监控 auto_job 已创建 video_id=%s job_id=%s channel_id=%s",
+                            vid, job_id, channel_id,
+                            layer="MONITOR", component="Monitor",
+                        )
         else:
             updated += 1
 
@@ -560,7 +565,7 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
         component="MonitorDB",
     )
 
-    logger.debug(
+    logger.info(
         "YouTube 频道轮询完成 channel=%s inserted=%s updated=%s refreshed=%s",
         channel_id,
         inserted,
