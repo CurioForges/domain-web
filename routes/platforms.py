@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/v1/platforms", tags=["platforms"])
 )
 async def get_platform_status() -> dict[str, Any]:
     """返回当前已连接的平台凭据状态（单用户视角）。"""
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     items: list[dict[str, Any]] = []
     rows = await connection_repository.list_all()
 
@@ -134,7 +134,7 @@ async def get_bilibili_data(
         raise HTTPException(status_code=404, detail="未找到 bilibili 凭据，请先走 /api/auth/bilibili")
 
     snap_key = f"full_data_{row.data_id}"
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
 
     snap = await snapshot_repository.get_snapshot("bilibili", snap_key)
 
