@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, AsyncGenerator
@@ -144,10 +145,13 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
             layer="MONITOR",
             component="MonitorScheduler",
         )
+        _last_cooldown_warn_at: float = 0.0
+        _COOLDOWN_WARN_INTERVAL = 600.0  # 冷却警告最多每 10 分钟一次
         while True:
             try:
                 result = await poll_due_channels_once(max_results=scheduler_max_results)
                 due = int(result.get("channels_due") or 0)
+                skipped = int(result.get("channels_skipped_cooldown") or 0)
                 if due > 0:
                     logger.info(
                         "频道监控后台轮询完成 due=%s polled=%s failed=%s inserted=%s updated=%s",
@@ -159,6 +163,17 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
                         layer="MONITOR",
                         component="MonitorScheduler",
                     )
+                elif skipped > 0:
+                    _now = time.monotonic()
+                    if _now - _last_cooldown_warn_at >= _COOLDOWN_WARN_INTERVAL:
+                        _last_cooldown_warn_at = _now
+                        logger.warning(
+                            "频道监控跳过轮询（冷却中） skipped=%s total=%s",
+                            skipped,
+                            result.get("channels_total"),
+                            layer="MONITOR",
+                            component="MonitorScheduler",
+                        )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
