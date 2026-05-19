@@ -48,7 +48,7 @@ async def _http_create_and_run_job(video_url: str, *, channel_id: str | None = N
         str(mc.get("auto_job_target_lang") or os.environ.get("MONITOR_AUTO_JOB_TARGET_LANG") or "").strip()
         or "zh"
     )
-    pipeline_params: dict = {}
+    pipeline_params: dict = {"publish_to_platform": True}
     if channel_id:
         pipeline_params["channel_id"] = channel_id
     try:
