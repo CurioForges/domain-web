@@ -51,7 +51,6 @@ def _run_checks(mode: str = "quick") -> None:
     from src.engines.indextts_engine import IndexTTSEngine
     from src.engines.llm_general_engine import LLMGeneralEngine
     from src.engines.paddleocr_engine import PaddleOCREngine
-    from src.engines.flux_kontext_engine import FluxKontextEngine
 
     mode_norm = str(mode or "quick").strip().lower()
     if mode_norm not in {"quick", "full"}:
@@ -81,7 +80,6 @@ def _run_checks(mode: str = "quick") -> None:
             ("RifeEngine", lambda: _load_only(RifeEngine)),
             ("LLMGeneralEngine", lambda: _load_only(LLMGeneralEngine)),
             ("PaddleOCREngine", lambda: _load_only(PaddleOCREngine)),
-            ("FluxKontextEngine", lambda: _load_only(FluxKontextEngine)),
         ]
         full_checks: list[tuple[str, Any]] = [
             ("DemucsEngine", lambda: _run_once(DemucsEngine, lambda e: e.infer(wav, output_dir=t))),
@@ -92,8 +90,6 @@ def _run_checks(mode: str = "quick") -> None:
             ("LLMGeneralEngine", lambda: _run_once(LLMGeneralEngine, lambda e: e.infer("hello"))),
             # PaddleOCR: 空白图返回 0 个区域，但 infer 流程完整走通
             ("PaddleOCREngine", lambda: _run_once(PaddleOCREngine, lambda e: e.infer(img))),
-            # FluxKontext: 推理耗时 ~10 分钟，full 模式仅验证加载
-            ("FluxKontextEngine", lambda: _load_only(FluxKontextEngine)),
         ]
         checks = quick_checks if mode_norm == "quick" else full_checks
 
