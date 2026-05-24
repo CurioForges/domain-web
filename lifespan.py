@@ -122,6 +122,16 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     )
     await db.init_db()
 
+    # 蚁小二账号自动同步（YIXIAOER_API_KEY 未设置时静默跳过）
+    try:
+        from src.publishers.publishers.yixiaoer import sync_yixiaoer_accounts
+        await sync_yixiaoer_accounts()
+    except Exception as _exc:
+        logger.warning(
+            "蚁小二账号同步失败（不影响启动）err=%s", _exc,
+            layer="PLATFORM", component="YixiaoerPublisher",
+        )
+
     _unload_ollama_models(cfg)
 
     if not resolve_api_keys(cfg):
