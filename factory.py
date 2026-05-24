@@ -9,6 +9,7 @@ from src.web.config_keys import resolve_api_keys
 from src.web.lifespan import lifespan
 from src.web.middleware import AuthMiddleware, ErrorHandler, RateLimiter, RequestLogger
 from src.web.routes import (
+    auth_import_router,
     bilibili_oauth_router,
     connections_router,
     jobs_router,
@@ -41,6 +42,7 @@ def build_app() -> FastAPI:
         app.add_middleware(AuthMiddleware, api_keys=resolve_api_keys(cfg))
     app.add_middleware(ErrorHandler)
 
+    app.include_router(auth_import_router)
     app.include_router(system_router)
     app.include_router(youtube_oauth_router)
     app.include_router(bilibili_oauth_router)

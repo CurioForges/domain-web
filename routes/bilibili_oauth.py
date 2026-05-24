@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import json
-from datetime import datetime, timezone
-from urllib.parse import quote
-
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from src.common import logger
 from src.common.platform.bilibili_oauth import generate_bilibili_qrcode, poll_bilibili_qrcode
-from src.datastore import connection_repository
+from src.web.routes.auth_import import store_platform_cookies
 from src.web.schemas.common import ApiErrorDetail
 
 router = APIRouter(prefix="/api/auth", tags=["auth", "bilibili"])
@@ -93,24 +89,11 @@ async def bilibili_poll(qrcode_key: str) -> BilibiliAuthResponse:
         return BilibiliAuthResponse(status=status, qrcode_key=qrcode_key)
 
     cookies = polled.get("cookies") or {}
-    sess = str(cookies.get("SESSDATA") or "")
     uid = str(cookies.get("DedeUserID") or "")
-    if not sess:
-        raise HTTPException(status_code=502, detail="扫码成功但未提取到 SESSDATA")
-
-    now = datetime.now(timezone.utc)
-    # 约定：access_token=SESSDATA，refresh_token=完整 cookies JSON（便于后续恢复）
-    cookies_json = json.dumps(cookies, ensure_ascii=False)
-    display_name = f"uid:{uid}" if uid else "bilibili"
-    await connection_repository.upsert_connection(
-        provider="bilibili",
-        display_name=display_name,
-        access_token=sess,
-        refresh_token=cookies_json,
-        token_expires_at=None,
-        updated_at=now,
-        match_display_name=display_name if uid else None,
-    )
+    try:
+        result = await store_platform_cookies("bilibili", cookies, uid)
+    except ValueError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
 
     logger.info(
         "[BilibiliOAuth] 登录成功，凭据已写入数据库 uid=%s",
@@ -118,7 +101,7 @@ async def bilibili_poll(qrcode_key: str) -> BilibiliAuthResponse:
         layer="INTERACTION",
         component="BilibiliOAuth",
     )
-    return BilibiliAuthResponse(status="success", qrcode_key=qrcode_key, dedeuserid=uid or None)
+    return BilibiliAuthResponse(status="success", qrcode_key=qrcode_key, dedeuserid=result["uid"])
 
 
 def _bilibili_auto_page() -> HTMLResponse:

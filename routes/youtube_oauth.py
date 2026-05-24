@@ -130,6 +130,7 @@ async def youtube_callback(
 
     await connection_repository.upsert_connection(
         provider="youtube",
+        display_name="youtube",
         access_token=access,
         refresh_token=refresh,
         token_expires_at=expires_at,
