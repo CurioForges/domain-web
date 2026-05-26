@@ -132,6 +132,22 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
             layer="PLATFORM", component="YixiaoerPublisher",
         )
 
+    # 恢复未完成的 B站章节/字幕后台提交（OOM 重启后续传）
+    try:
+        from src.pipeline.publish_artifacts import resume_pending_bilibili_post_submissions
+        _recovered = await resume_pending_bilibili_post_submissions()
+        if _recovered:
+            logger.info(
+                "已恢复 %d 个待完成的 B站后台提交任务",
+                _recovered,
+                layer="PIPELINE", component="BilibiliPublish",
+            )
+    except Exception as _exc:
+        logger.warning(
+            "B站后台提交恢复失败（不影响启动）err=%s", _exc,
+            layer="PIPELINE", component="BilibiliPublish",
+        )
+
     _unload_ollama_models(cfg)
 
     if not resolve_api_keys(cfg):
