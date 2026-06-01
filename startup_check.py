@@ -46,7 +46,7 @@ def _make_white_image(path: Path, width: int = 64, height: int = 64) -> None:
 def _run_checks(mode: str = "quick") -> None:
     from src.engines.demucs_engine import DemucsEngine
     from src.engines.speaker_engine import SpeakerEngine
-    from src.engines.whisperx_engine import WhisperXEngine
+    from src.engines.whisper_engine import WhisperEngine
     from src.engines.rife_engine import RifeEngine
     from src.engines.indextts_engine import IndexTTSEngine
     from src.engines.llm_general_engine import LLMGeneralEngine
@@ -75,7 +75,7 @@ def _run_checks(mode: str = "quick") -> None:
             ("SpaCyModels", _check_spacy_models),
             ("DemucsEngine", lambda: _load_only(DemucsEngine)),
             ("SpeakerEngine", lambda: _load_only(SpeakerEngine)),
-            ("WhisperXEngine", lambda: _load_only(WhisperXEngine)),
+            ("WhisperEngine", lambda: _load_only(WhisperEngine)),
             ("IndexTTSEngine", lambda: _load_only(IndexTTSEngine)),
             ("RifeEngine", lambda: _load_only(RifeEngine)),
             ("LLMGeneralEngine", lambda: _load_only(LLMGeneralEngine)),
@@ -84,7 +84,7 @@ def _run_checks(mode: str = "quick") -> None:
         full_checks: list[tuple[str, Any]] = [
             ("DemucsEngine", lambda: _run_once(DemucsEngine, lambda e: e.infer(wav, output_dir=t))),
             ("SpeakerEngine", lambda: _run_once(SpeakerEngine, lambda e: e.infer(wav, num_speakers=1))),
-            ("WhisperXEngine", lambda: _run_once(WhisperXEngine, lambda e: e.infer(wav, language="en"))),
+            ("WhisperEngine", lambda: _run_once(WhisperEngine, lambda e: e.infer(wav, language="en"))),
             ("IndexTTSEngine", lambda: _run_once(IndexTTSEngine, lambda e: e.infer("你好", reference_audio=wav, output_dir=t))),
             ("RifeEngine", lambda: _run_once(RifeEngine, lambda e: e.infer(vid_in, vid_out, speed_ratio=1.0))),
             ("LLMGeneralEngine", lambda: _run_once(LLMGeneralEngine, lambda e: e.infer("hello"))),
