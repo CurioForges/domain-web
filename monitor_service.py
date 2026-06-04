@@ -436,150 +436,143 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
         client_secret=(oauth.get("client_secret") or "") or None,
     )
 
-    async def _fetch_recent() -> list[dict[str, Any]]:
-        return await adapter.fetch_channel_recent_videos_via_playlist(
+    # 探测最近视频用 RSS feed：零 Data API 配额、无需凭据，仅判断有无新视频。
+    try:
+        recent = await adapter.fetch_channel_recent_videos_via_rss(
             channel_id=channel_id, max_results=max_results
         )
-
-    retried_with_refresh = False
-    try:
-        recent = await _fetch_recent()
-    except httpx.HTTPStatusError as e:
-        status = int(e.response.status_code) if e.response is not None else 502
-        # OAuth token 过期：尝试 refresh 一次并持久化（仅 OAuth 路径）。
-        if status == 401 and access_token and refresh_token and oauth.get("client_id") and oauth.get("client_secret"):
-            try:
-                await adapter.refresh_token()
-                refreshed_token = str(getattr(adapter, "_access_token", "") or "").strip()
-                refreshed_expires_at = getattr(adapter, "_access_token_expires_at", None)
-                if refreshed_token:
-                    await connection_repository.update_access_token(
-                        "youtube",
-                        access_token=refreshed_token,
-                        updated_at=datetime.now(timezone.utc),
-                        token_expires_at=refreshed_expires_at,
-                    )
-                    retried_with_refresh = True
-                    recent = await _fetch_recent()
-                else:
-                    raise HTTPException(
-                        status_code=401,
-                        detail="YouTube 令牌刷新失败：未获得新的 access_token，请重新授权",
-                    ) from e
-            except HTTPException:
-                raise
-            except Exception as refresh_exc:  # noqa: BLE001
-                raise HTTPException(
-                    status_code=401,
-                    detail=f"YouTube 授权已失效且自动刷新失败，请重新授权: {refresh_exc}",
-                ) from refresh_exc
-        else:
-            raise HTTPException(status_code=status, detail=f"YouTube 轮询失败: {type(e).__name__}: {e}") from e
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"YouTube 轮询失败: {type(e).__name__}: {e}") from e
+        raise HTTPException(status_code=502, detail=f"YouTube RSS 轮询失败: {type(e).__name__}: {e}") from e
 
     now = datetime.now(timezone.utc)
     inserted = 0
-    updated = 0
+    discovered: list[dict[str, str]] = []   # 本频道本轮新发现的视频，供上层聚合日志
     channel_auto_job = await monitor_repository.get_channel_auto_job(channel_id)
     channel_max_duration_minutes = await monitor_repository.get_channel_max_duration_minutes(channel_id)
     last_polled = await monitor_repository.get_channel_last_polled(channel_id)
     is_first_poll = last_polled is None
 
-    # 批量拉取视频详情（一次 videos.list 替代 N 次 fetch_stats）
-    video_ids = [str(item.get("video_id") or "") for item in recent if item.get("video_id")]
+    # 只对 DB 中不存在的新视频走 videos.list 取详情（时长/直播状态/统计）。
+    # 无新视频 → 不触碰 Data API（零配额，也不经过此前频繁 502 的 googleapis 连接点）。
+    all_ids = [str(item.get("video_id") or "") for item in recent if item.get("video_id")]
+    existing_ids = await monitor_repository.get_existing_video_ids(all_ids)
+    new_items = [
+        it for it in recent
+        if it.get("video_id") and str(it.get("video_id")) not in existing_ids
+    ]
+    updated = len(all_ids) - len(new_items)   # 已知视频仅计数，不重复拉详情/写库
+
+    retried_with_refresh = False
     stats_map: dict[str, dict] = {}
-    if video_ids:
+    if new_items:
+        new_ids = [str(it["video_id"]) for it in new_items]
+
+        async def _fetch_details() -> list[dict[str, Any]]:
+            return await adapter.fetch_videos_batch(new_ids)
+
         try:
-            batch = await adapter.fetch_videos_batch(video_ids)
+            batch = await _fetch_details()
             stats_map = {s["video_id"]: s for s in batch}
+        except httpx.HTTPStatusError as e:
+            status = int(e.response.status_code) if e.response is not None else 502
+            # OAuth token 过期：尝试 refresh 一次并持久化（仅 OAuth 路径）。
+            if status == 401 and access_token and refresh_token and oauth.get("client_id") and oauth.get("client_secret"):
+                try:
+                    await adapter.refresh_token()
+                    refreshed_token = str(getattr(adapter, "_access_token", "") or "").strip()
+                    refreshed_expires_at = getattr(adapter, "_access_token_expires_at", None)
+                    if refreshed_token:
+                        await connection_repository.update_access_token(
+                            "youtube",
+                            access_token=refreshed_token,
+                            updated_at=datetime.now(timezone.utc),
+                            token_expires_at=refreshed_expires_at,
+                        )
+                        retried_with_refresh = True
+                        batch = await _fetch_details()
+                        stats_map = {s["video_id"]: s for s in batch}
+                    else:
+                        raise HTTPException(
+                            status_code=401,
+                            detail="YouTube 令牌刷新失败：未获得新的 access_token，请重新授权",
+                        ) from e
+                except HTTPException:
+                    raise
+                except Exception as refresh_exc:  # noqa: BLE001
+                    raise HTTPException(
+                        status_code=401,
+                        detail=f"YouTube 授权已失效且自动刷新失败，请重新授权: {refresh_exc}",
+                    ) from refresh_exc
+            else:
+                raise HTTPException(status_code=status, detail=f"YouTube 视频详情拉取失败: {type(e).__name__}: {e}") from e
         except Exception as e:  # noqa: BLE001
             logger.warning(
-                "批量拉取视频详情失败，降级为 search 轻量字段 err=%s",
-                e,
-                layer="MONITOR",
-                component="Monitor",
+                "批量拉取视频详情失败，降级为 RSS 轻量字段 err=%s",
+                e, layer="MONITOR", component="Monitor",
             )
 
-    for item in recent:
-        vid = str(item.get("video_id") or "")
-        if not vid:
-            continue
-        stats = stats_map.get(vid) or item
-        pub_raw = str(stats.get("published_at") or item.get("published_at") or "")
-        pub_dt = None
-        if pub_raw:
-            try:
-                pub_dt = datetime.fromisoformat(pub_raw.replace("Z", "+00:00"))
-            except Exception:
-                pub_dt = None
-        live_type = str(stats.get("live_broadcast_content") or "none")
-        if live_type in ("live", "upcoming"):
-            # 静默跳过：直播/预约视频尚未公开，变为 none 后下一轮作为新视频正常处理
-            continue
+        for item in new_items:
+            vid = str(item.get("video_id") or "")
+            if not vid:
+                continue
+            stats = stats_map.get(vid) or item
+            pub_raw = str(stats.get("published_at") or item.get("published_at") or "")
+            pub_dt = None
+            if pub_raw:
+                try:
+                    pub_dt = datetime.fromisoformat(pub_raw.replace("Z", "+00:00"))
+                except Exception:
+                    pub_dt = None
+            live_type = str(stats.get("live_broadcast_content") or "none")
+            if live_type in ("live", "upcoming"):
+                # 静默跳过：直播/预约视频尚未公开，变为 none 后下一轮作为新视频正常处理
+                continue
 
-        video_duration = int(stats.get("duration_sec") or 0)
-        created = await monitor_repository.upsert_video(
-            video_id=vid,
-            channel_id=channel_id,
-            title=str(stats.get("title") or item.get("title") or ""),
-            description=(str(stats.get("description") or "") or None),
-            duration=video_duration,
-            view_count=int(stats.get("views") or 0),
-            published_at=pub_dt,
-            discovered_at=now,
-            live_broadcast_content=live_type,
-        )
-        if created:
-            inserted += 1
-            if channel_auto_job and not is_first_poll:
-                max_sec = channel_max_duration_minutes * 60 if channel_max_duration_minutes is not None else None
-                if max_sec is not None and video_duration > max_sec:
-                    logger.info(
-                        "auto_job 跳过：视频时长超过限制 video_id=%s duration=%s max_minutes=%s",
-                        vid, video_duration, channel_max_duration_minutes,
-                        layer="MONITOR", component="Monitor",
-                    )
-                else:
-                    job_id = await _http_create_and_run_job(
-                        _youtube_watch_url(vid),
-                        channel_id=channel_id,
-                    )
-                    if job_id:
-                        await monitor_repository.set_watched_video_job_id(vid, job_id)
+            video_duration = int(stats.get("duration_sec") or 0)
+            created = await monitor_repository.upsert_video(
+                video_id=vid,
+                channel_id=channel_id,
+                title=str(stats.get("title") or item.get("title") or ""),
+                description=(str(stats.get("description") or item.get("description") or "") or None),
+                duration=video_duration,
+                view_count=int(stats.get("views") or 0),
+                published_at=pub_dt,
+                discovered_at=now,
+                live_broadcast_content=live_type,
+            )
+            if created:
+                inserted += 1
+                discovered.append({"video_id": vid, "title": str(stats.get("title") or item.get("title") or "")})
+                if channel_auto_job and not is_first_poll:
+                    max_sec = channel_max_duration_minutes * 60 if channel_max_duration_minutes is not None else None
+                    if max_sec is not None and video_duration > max_sec:
                         logger.info(
-                            "监控 auto_job 已创建 video_id=%s job_id=%s channel_id=%s",
-                            vid, job_id, channel_id,
+                            "auto_job 跳过：视频时长超过限制 video_id=%s duration=%s max_minutes=%s",
+                            vid, video_duration, channel_max_duration_minutes,
                             layer="MONITOR", component="Monitor",
                         )
-        else:
-            updated += 1
+                    else:
+                        job_id = await _http_create_and_run_job(
+                            _youtube_watch_url(vid),
+                            channel_id=channel_id,
+                        )
+                        if job_id:
+                            await monitor_repository.set_watched_video_job_id(vid, job_id)
+                            logger.info(
+                                "监控 auto_job 已创建 video_id=%s job_id=%s channel_id=%s",
+                                vid, job_id, channel_id,
+                                layer="MONITOR", component="Monitor",
+                            )
 
     await monitor_repository.touch_channel_polled_at(channel_id, now)
-    logger.info(
-        "DB写入 watched_videos upsert inserted=%s updated=%s channel_id=%s",
-        inserted,
-        updated,
-        channel_id,
-        layer="DATASTORE",
-        component="MonitorDB",
-    )
-
-    logger.info(
-        "YouTube 频道轮询完成 channel=%s inserted=%s updated=%s refreshed=%s",
-        channel_id,
-        inserted,
-        updated,
-        retried_with_refresh,
-        layer="MONITOR",
-        component="Monitor",
-    )
+    # 每频道不再单独打印；结果由 poll_due_channels_once 聚合成一条日志。
     return {
         "ok": True,
         "channel_id": channel_id,
         "fetched": len(recent),
         "inserted": inserted,
         "updated": updated,
+        "discovered": discovered,
         "polled_at": now.isoformat(),
     }
 
@@ -626,7 +619,8 @@ async def poll_due_channels_once(*, max_results: int = 1, force_all: bool = Fals
     polled = 0
     inserted = 0
     updated = 0
-    failed = 0
+    discovered_all: list[dict[str, str]] = []   # 本轮所有新发现视频（含 channel_id）
+    failed_channels: list[dict[str, str]] = []  # 本轮失败频道（channel_id + 原因）
     for item in due_channels:
         channel_id = str(item.get("channel_id") or "")
         try:
@@ -634,38 +628,40 @@ async def poll_due_channels_once(*, max_results: int = 1, force_all: bool = Fals
             polled += 1
             inserted += int(result.get("inserted") or 0)
             updated += int(result.get("updated") or 0)
+            for d in (result.get("discovered") or []):
+                discovered_all.append({**d, "channel_id": channel_id})
             _CHANNEL_FAILURE_COOLDOWN_UNTIL.pop(channel_id, None)
         except HTTPException as exc:
-            failed += 1
             # 凭据失效类错误冷却更长，避免每个 tick 重复打远端接口。
             local_cd_sec = 1800 if int(exc.status_code) == 401 else 300
             _CHANNEL_FAILURE_COOLDOWN_UNTIL[channel_id] = now + timedelta(seconds=local_cd_sec)
-            logger.warning(
-                "后台轮询频道失败 channel_id=%s status=%s cooldown=%ss detail=%s",
-                channel_id,
-                exc.status_code,
-                local_cd_sec,
-                exc.detail,
-                layer="MONITOR",
-                component="MonitorScheduler",
-            )
+            failed_channels.append({"channel_id": channel_id, "reason": f"{exc.status_code}:{str(exc.detail)[:60]}"})
         except Exception as exc:  # noqa: BLE001
-            failed += 1
             _CHANNEL_FAILURE_COOLDOWN_UNTIL[channel_id] = now + timedelta(seconds=300)
-            logger.error(
-                "后台轮询频道异常 channel_id=%s err=%s",
-                channel_id,
-                exc,
-                layer="MONITOR",
-                component="MonitorScheduler",
-            )
+            failed_channels.append({"channel_id": channel_id, "reason": str(exc)[:60] or type(exc).__name__})
+
+    # 一轮一条聚合日志：只在有新视频或有失败时打印；都没有则静默。
+    if discovered_all or failed_channels:
+        disc_str = "；".join(
+            f"{d['channel_id']} {d['video_id']}《{(d.get('title') or '')[:30]}》"
+            for d in discovered_all
+        ) or "无"
+        fail_str = "；".join(f"{f['channel_id']}({f['reason']})" for f in failed_channels) or "无"
+        _emit = logger.warning if failed_channels else logger.info
+        _emit(
+            "频道轮询汇总 发现新视频 %d [%s]  失败 %d [%s]",
+            len(discovered_all), disc_str, len(failed_channels), fail_str,
+            layer="MONITOR", component="MonitorScheduler",
+        )
 
     return {
         "channels_total": len(channels),
         "channels_due": len(due_channels),
         "channels_skipped_cooldown": skipped_cooldown,
         "channels_polled": polled,
-        "channels_failed": failed,
+        "channels_failed": len(failed_channels),
         "inserted": inserted,
         "updated": updated,
+        "discovered": discovered_all,
+        "failed_channels": failed_channels,
     }

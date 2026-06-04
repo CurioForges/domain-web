@@ -178,18 +178,9 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
                 result = await poll_due_channels_once(max_results=scheduler_max_results)
                 due = int(result.get("channels_due") or 0)
                 skipped = int(result.get("channels_skipped_cooldown") or 0)
-                if due > 0:
-                    logger.info(
-                        "频道监控后台轮询完成 due=%s polled=%s failed=%s inserted=%s updated=%s",
-                        due,
-                        result.get("channels_polled"),
-                        result.get("channels_failed"),
-                        result.get("inserted"),
-                        result.get("updated"),
-                        layer="MONITOR",
-                        component="MonitorScheduler",
-                    )
-                elif skipped > 0:
+                # 轮询结果（发现的新视频 / 失败频道）已由 poll_due_channels_once 聚合成一条日志；
+                # 此处仅在「本轮无到期、却有冷却跳过」时给个低频提示。
+                if due == 0 and skipped > 0:
                     _now = time.monotonic()
                     if _now - _last_cooldown_warn_at >= _COOLDOWN_WARN_INTERVAL:
                         _last_cooldown_warn_at = _now
