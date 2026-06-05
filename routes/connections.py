@@ -15,6 +15,7 @@ class ConnectionItem(BaseModel):
     connection_id: str
     provider: str
     display_name: str | None
+    nickname: str | None = None
 
 
 class ConnectionListResponse(BaseModel):
@@ -40,6 +41,7 @@ async def list_connections() -> ConnectionListResponse:
             connection_id=r.data_id,
             provider=r.provider,
             display_name=r.display_name,
+            nickname=r.nickname,
         )
         for r in rows
     ]

@@ -43,6 +43,50 @@ class ImportCookiesRequest(BaseModel):
     user_id: str = ""
 
 
+async def _fetch_bilibili_uname(cookies: dict[str, str]) -> str | None:
+    """用已登录 cookie 调 B站 nav 接口取昵称（uname）；失败返回 None，不阻断导入。"""
+    try:
+        import httpx
+        cookie_header = "; ".join(f"{k}={v}" for k, v in cookies.items() if v)
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                "https://api.bilibili.com/x/web-interface/nav",
+                headers={"Cookie": cookie_header, "User-Agent": "Mozilla/5.0"},
+            )
+        data = resp.json()
+        if data.get("code") == 0:
+            return ((data.get("data") or {}).get("uname") or "").strip() or None
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+async def backfill_bilibili_nicknames() -> int:
+    """为已存在但缺昵称的 B站账号回填 nickname（用库内已存 cookie，无需重新登录）。返回回填条数。"""
+    try:
+        rows = await connection_repository.list_all()
+    except Exception:  # noqa: BLE001
+        return 0
+    n = 0
+    for r in rows:
+        if r.provider != "bilibili" or (r.nickname and str(r.nickname).strip()):
+            continue
+        try:
+            cookies = json.loads(r.refresh_token) if r.refresh_token else {}
+        except Exception:  # noqa: BLE001
+            cookies = {}
+        if not isinstance(cookies, dict) or not cookies:
+            continue
+        uname = await _fetch_bilibili_uname(cookies)
+        if uname:
+            await connection_repository.update_nickname(r.data_id, uname)
+            n += 1
+    if n:
+        logger.info("[AuthImport] B站昵称回填完成 count=%d", n,
+                    layer="INTERACTION", component="AuthImport")
+    return n
+
+
 async def store_platform_cookies(
     platform: str,
     cookies: dict[str, str],
@@ -68,9 +112,12 @@ async def store_platform_cookies(
         raise ValueError(f"{platform} cookies 中未找到 uid（期望字段之一: {uid_keys}），登录可能未成功")
 
     display_name = f"uid:{user_id}" if user_id else platform
+    # 真实昵称单独存（不混入 display_name，后者是发布流程的匹配键）
+    nickname = await _fetch_bilibili_uname(cookies) if platform == "bilibili" else None
     await connection_repository.upsert_connection(
         provider=platform,
         display_name=display_name,
+        nickname=nickname,
         access_token=access_token,
         refresh_token=json.dumps(cookies, ensure_ascii=False),
         token_expires_at=None,
@@ -78,8 +125,8 @@ async def store_platform_cookies(
         match_display_name=display_name if user_id else None,
     )
     logger.info(
-        "[AuthImport] %s 登录凭据已写入数据库 uid=%s",
-        platform, user_id or "unknown",
+        "[AuthImport] %s 登录凭据已写入数据库 uid=%s nickname=%s",
+        platform, user_id or "unknown", nickname or "-",
         layer="INTERACTION", component="AuthImport",
     )
     return {"status": "ok", "platform": platform, "uid": user_id or None}

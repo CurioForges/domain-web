@@ -120,6 +120,7 @@ class PublishTargetItem(BaseModel):
     connection_id: str
     provider: str
     display_name: str | None
+    nickname: str | None = None
     enabled: bool
     added_at: str | None
 
@@ -132,6 +133,20 @@ class PublishTargetListResponse(BaseModel):
 class DeleteTargetResponse(BaseModel):
     ok: bool
     deleted: int
+
+
+@router.get(
+    "/targets",
+    response_model=PublishTargetListResponse,
+    summary="查询全部发布目标（聚合）",
+    description="一次返回所有频道的发布目标，供前端聚合，避免逐频道 N+1 请求。",
+)
+async def list_all_targets() -> PublishTargetListResponse:
+    if get_db_manager() is None:
+        raise HTTPException(status_code=503, detail="数据库未初始化")
+    rows = await monitor_repository.list_all_publish_targets()
+    items = [PublishTargetItem(**r) for r in rows]
+    return PublishTargetListResponse(count=len(items), items=items)
 
 
 @router.get(

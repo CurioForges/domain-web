@@ -122,6 +122,14 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     )
     await db.init_db()
 
+    # 存量 B站账号昵称回填（用库内已存 cookie，无需重新登录；后台执行不阻塞启动）
+    try:
+        from src.web.routes.auth_import import backfill_bilibili_nicknames
+        asyncio.create_task(backfill_bilibili_nicknames(), name="backfill_bili_nicknames")
+    except Exception as _exc:  # noqa: BLE001
+        logger.warning("B站昵称回填启动失败（不影响启动）err=%s", _exc,
+                       layer="INTERACTION", component="AuthImport")
+
     # 蚁小二账号自动同步（YIXIAOER_API_KEY 未设置时静默跳过）
     try:
         from src.publishers.publishers.yixiaoer import sync_yixiaoer_accounts
