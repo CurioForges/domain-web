@@ -9,7 +9,8 @@ from fastapi import APIRouter, HTTPException, Query
 
 from src.common.platform import BilibiliAdapter
 from src.common.platform.bilibili import bilibili_cookies_from_connection
-from src.datastore import connection_repository, snapshot_repository
+from src.common import logger
+from src.datastore import connection_repository, job_repository, snapshot_repository, stats_repository
 from src.datastore.models import PlatformConnection  # noqa: F401 — used in _pick_bilibili_conn type hint
 
 router = APIRouter(prefix="/api/v1/platforms", tags=["platforms"])
@@ -37,6 +38,8 @@ async def get_platform_status() -> dict[str, Any]:
             {
                 "data_id": row.data_id,
                 "provider": row.provider,
+                "nickname": row.nickname,
+                "display_name": row.display_name,
                 "connected": bool(row.access_token),
                 "has_refresh": bool(row.refresh_token),
                 "token_expires_at": expires_at.isoformat() if expires_at else None,
@@ -107,6 +110,70 @@ def _build_bilibili_dashboard_payload(channel: dict[str, Any], videos: list[dict
     }
 
 
+# 落库为 platform_stats 时序的指标字段（视频条目里存在且为数值才记）
+_BILI_METRIC_KEYS = ("views", "likes", "danmaku", "comments", "favorites", "coins", "shares")
+
+# 老视频绝对值（播放/点赞/投币…）每月全量刷新一次：走批量列表、不逐视频 enrich，
+# 完播率/粉丝观看率等深度字段经字段级合并保留历史值。
+_FULL_REFRESH_DAYS = 30
+
+
+def _merge_videos_by_bvid(
+    prev: list[dict[str, Any]],
+    fresh: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """按 bvid **字段级**合并历史快照与本次抓取：同 bvid 合并字段、新 bvid 追加、本次未返回的旧视频保留。
+
+    字段级合并（``{**旧, **新}``）的意义：无 enrich 的全量刷新只带基础量（播放/点赞/投币…），
+    不含完播率/粉丝观看率等字段——合并时这些深度字段会**保留历史值**而不被抹掉。
+    本次抓取的排在前、历史独有的接在后，随时间滑动累积成全量本地数据。
+    """
+    prev_by_id = {str(v.get("bvid") or ""): v for v in prev if v.get("bvid")}
+    fresh_ids = {str(v.get("bvid") or "") for v in fresh if v.get("bvid")}
+    merged: list[dict[str, Any]] = []
+    for v in fresh:
+        b = str(v.get("bvid") or "")
+        merged.append({**prev_by_id[b], **v} if b and b in prev_by_id else v)
+    for v in prev:
+        b = str(v.get("bvid") or "")
+        if b and b not in fresh_ids:
+            merged.append(v)
+    return merged
+
+
+async def _record_bili_video_metrics(videos: list[dict[str, Any]], sampled_at: datetime) -> None:
+    """搭便车：把匹配到「已发布任务」的 B站 视频指标写入 platform_stats（时序追踪）。
+
+    best-effort：失败只告警、不影响 B站 数据返回；不发起任何额外平台请求（复用已抓取的 videos）。
+    仅记录有对应 job_id（我们发布过）的视频，符合 platform_stats 的 job_id 外键设计。
+    """
+    try:
+        bvid_map = await job_repository.published_bvid_map()
+        if not bvid_map:
+            return
+        samples: list[dict[str, Any]] = []
+        for v in videos:
+            jid = bvid_map.get(str(v.get("bvid") or ""))
+            if not jid:
+                continue
+            for m in _BILI_METRIC_KEYS:
+                val = v.get(m)
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    samples.append({
+                        "job_id": jid, "platform": "bilibili",
+                        "metric": m, "value": val, "sampled_at": sampled_at,
+                    })
+        n = await stats_repository.append_metrics(samples)
+        if n:
+            logger.info(
+                "B站 指标时序落库 %d 条（%d 个已发布视频）",
+                n, len({s["job_id"] for s in samples}),
+                layer="PLATFORM", component="BiliStats",
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("B站 指标时序落库失败（忽略）：%s", e, layer="PLATFORM", component="BiliStats")
+
+
 @router.get(
     "/bilibili",
     summary="B站全量监控数据",
@@ -151,6 +218,16 @@ async def get_bilibili_data(
         )
         return payload
 
+    # 距上次全量基础刷新是否已满 30 天（None=从未，立即全量一次）
+    prev_meta = (snap.payload or {}).get("meta") if snap else None
+    last_full = prev_meta.get("full_synced_at") if isinstance(prev_meta, dict) else None
+    need_full = True
+    if last_full:
+        try:
+            need_full = (now - datetime.fromisoformat(last_full)) >= timedelta(days=_FULL_REFRESH_DAYS)
+        except ValueError:
+            need_full = True
+
     cookies = bilibili_cookies_from_connection(row)
     adapter = BilibiliAdapter(
         sessdata=cookies.get("SESSDATA", ""),
@@ -160,16 +237,41 @@ async def get_bilibili_data(
     try:
         await adapter.authenticate()
         channel = await adapter.fetch_channel_stats()
+        # 账号名优先用库里已存的昵称（登录时已取），nav 名仅作兜底
+        if row.nickname:
+            channel["name"] = row.nickname
         videos = await adapter.fetch_all_videos_with_stats(
             max_pages=2,
             page_size=20,
             enrich_archive=bool(enrich_archive),
         )
+        # 每月一次：全量列表刷新老视频绝对值（不 enrich，~N/30 次请求，便宜）
+        full_videos = None
+        if need_full:
+            full_videos = await adapter.fetch_all_videos_with_stats(
+                max_pages=200, page_size=30, enrich_archive=False,
+            )
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Bilibili 数据拉取失败: {e}") from e
 
-    payload = _build_bilibili_dashboard_payload(channel=channel, videos=videos)
-    payload["meta"] = {"cache": "miss", "fetched_at": now.isoformat(), "forced": bool(force), "connection_id": row.data_id}
+    # 与历史快照按 bvid 字段级合并：累积全量本地数据；全量基础刷新只更绝对值、保留完播率等字段
+    prev_videos = (snap.payload or {}).get("videos") if snap else None
+    prev_videos = prev_videos if isinstance(prev_videos, list) else []
+    merged_videos = _merge_videos_by_bvid(prev_videos, videos)
+    if full_videos:
+        merged_videos = _merge_videos_by_bvid(merged_videos, full_videos)
+    full_synced_at = now.isoformat() if need_full else last_full
+
+    payload = _build_bilibili_dashboard_payload(channel=channel, videos=merged_videos)
+    payload["meta"] = {
+        "cache": "miss", "fetched_at": now.isoformat(), "forced": bool(force),
+        "connection_id": row.data_id,
+        "fetched_count": len(videos), "accumulated_count": len(merged_videos),
+        "full_synced_at": full_synced_at,
+    }
+
+    # 搭便车落时序：全量刷新时用全量(覆盖老视频长尾增长)，否则用本次新鲜抓取的近期视频
+    await _record_bili_video_metrics(full_videos if full_videos else videos, now)
 
     if enrich_archive:
         await snapshot_repository.upsert_snapshot(

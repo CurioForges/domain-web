@@ -79,6 +79,15 @@ async def create_job(body: JobCreateRequest) -> JobCreateResponse:
 
 
 @router.get(
+    "/stats",
+    summary="任务计数（按状态聚合）",
+    description="返回 total/queued/running/succeeded/failed/cancelled/published/pending，覆盖全部任务，不受分页限制。",
+)
+async def get_job_stats() -> dict[str, int]:
+    return await get_manager().job_stats()
+
+
+@router.get(
     "/{job_id}",
     summary="查询任务",
     description=(
@@ -205,6 +214,46 @@ async def get_cover(job_id: str) -> FileResponse:
         if not thumb.exists():
             return FileResponse(str(cover), media_type="image/jpeg")
     return FileResponse(str(thumb), media_type="image/jpeg")
+
+
+@router.get(
+    "/{job_id}/publish-status",
+    summary="各平台实时发布状态",
+    description="蚁小二平台经 taskSet 实时查询每平台成功/失败 + 账号；B站含视频链接。多数平台无可分享直链。",
+)
+async def get_publish_status(job_id: str) -> dict[str, Any]:
+    from src.publishers.publishers.yixiaoer import fetch_task_set_status
+    data = await get_manager().get_job(job_id)
+    pub = (((data.get("publish_data") or {}).get("outputs") or {}).get("publish")) or []
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for r in pub:
+        plat = str(r.get("platform") or "")
+        if plat.startswith("yixiaoer"):
+            tsid = str(r.get("video_id") or "").strip()
+            if tsid and tsid not in seen:
+                seen.add(tsid)
+                items.extend(await fetch_task_set_status(tsid))
+        elif plat == "bilibili":
+            items.append({
+                "platform": "B站",
+                "account": None,
+                "status": "failed" if r.get("error") else "success",
+                "error": r.get("error"),
+                "open_url": r.get("url") or None,
+            })
+    return {"items": items}
+
+
+@router.get(
+    "/{job_id}/metrics",
+    summary="指标时序（增长曲线数据）",
+    description="返回该任务已发布视频在各平台的指标采样序列（按时间升序），来源 platform_stats。可选 platform 过滤。",
+)
+async def get_job_metrics(job_id: str, platform: str | None = Query(default=None)) -> dict[str, Any]:
+    from src.datastore import stats_repository
+    items = await stats_repository.list_job_metrics(job_id, platform=platform)
+    return {"job_id": job_id, "items": items}
 
 
 @router.get(
