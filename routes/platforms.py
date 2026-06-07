@@ -245,9 +245,10 @@ async def get_bilibili_data(
             page_size=20,
             enrich_archive=bool(enrich_archive),
         )
-        # 每月一次：全量列表刷新老视频绝对值（不 enrich，~N/30 次请求，便宜）
+        # 每月一次全量基础刷新 —— 仅在「数据分析」路径(enrich_archive=1)做；
+        # 任务管理页的轻量取数(enrich=0，只要封面/审核态)不触发，避免高频轮询打无谓请求
         full_videos = None
-        if need_full:
+        if need_full and enrich_archive:
             full_videos = await adapter.fetch_all_videos_with_stats(
                 max_pages=200, page_size=30, enrich_archive=False,
             )
@@ -260,7 +261,7 @@ async def get_bilibili_data(
     merged_videos = _merge_videos_by_bvid(prev_videos, videos)
     if full_videos:
         merged_videos = _merge_videos_by_bvid(merged_videos, full_videos)
-    full_synced_at = now.isoformat() if need_full else last_full
+    full_synced_at = now.isoformat() if full_videos else last_full
 
     payload = _build_bilibili_dashboard_payload(channel=channel, videos=merged_videos)
     payload["meta"] = {
@@ -270,8 +271,9 @@ async def get_bilibili_data(
         "full_synced_at": full_synced_at,
     }
 
-    # 搭便车落时序：全量刷新时用全量(覆盖老视频长尾增长)，否则用本次新鲜抓取的近期视频
-    await _record_bili_video_metrics(full_videos if full_videos else videos, now)
+    # 搭便车落时序：仅在「数据分析」路径(enrich_archive=1)写，避免任务管理页 60s 轮询把时序灌成分钟级
+    if enrich_archive:
+        await _record_bili_video_metrics(full_videos if full_videos else videos, now)
 
     if enrich_archive:
         await snapshot_repository.upsert_snapshot(
