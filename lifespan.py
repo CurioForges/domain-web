@@ -172,6 +172,25 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     scheduler_max_results = max(1, min(50, scheduler_max_results))
     force_poll_on_startup = bool(monitor_cfg.get("force_poll_on_startup", False))
 
+    bili_cfg = cfg.get("bili_sampler") or {}
+    bili_sampler_enabled = bool(bili_cfg.get("enabled", True))
+    bili_sampler_interval = max(300, int(bili_cfg.get("interval_sec", 3600) or 3600))
+
+    async def _bili_sampler_loop() -> None:
+        from src.web.routes.platforms import sample_all_bili_once
+        logger.info(
+            "B站 指标采样后台已启动 interval=%ss", bili_sampler_interval,
+            layer="PLATFORM", component="BiliSampler",
+        )
+        while True:
+            try:
+                await sample_all_bili_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.error("B站 指标采样异常 err=%s", exc, layer="PLATFORM", component="BiliSampler")
+            await asyncio.sleep(bili_sampler_interval)
+
     async def _monitor_scheduler_loop() -> None:
         logger.info(
             "频道监控后台轮询已启动 tick=%ss",
@@ -213,6 +232,9 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     _bgutil_proc = _start_bgutil_server(cfg)
 
     monitor_task = asyncio.create_task(_monitor_scheduler_loop(), name="monitor_scheduler")
+    bili_sampler_task: asyncio.Task[None] | None = (
+        asyncio.create_task(_bili_sampler_loop(), name="bili_sampler") if bili_sampler_enabled else None
+    )
     db_flush_task: asyncio.Task[None] | None = None
     _db_handler = logger.get_db_handler()
     if _db_handler is not None:
@@ -259,6 +281,8 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     finally:
         # 1. 取消所有后台任务（含 pipeline worker）
         monitor_task.cancel()
+        if bili_sampler_task is not None:
+            bili_sampler_task.cancel()
         if db_flush_task is not None:
             db_flush_task.cancel()
         from src.pipeline import get_manager as _get_pipeline_manager
@@ -267,7 +291,7 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
             _pipeline_mgr._worker.cancel()
 
         # 2. 等待各任务退出
-        for _t in [monitor_task, db_flush_task, _pipeline_mgr._worker]:
+        for _t in [monitor_task, bili_sampler_task, db_flush_task, _pipeline_mgr._worker]:
             if _t is None:
                 continue
             try:
