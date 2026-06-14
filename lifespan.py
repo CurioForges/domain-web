@@ -74,12 +74,12 @@ def _unload_ollama_models(cfg: dict) -> None:
 
 
 def _start_bgutil_server(cfg: dict) -> "subprocess.Popen | None":
-    """启动 bgutil POT 服务（tools/bgutil-server/server/build/main.js）。"""
+    """启动 bgutil POT 服务（services/bgutil-server/server/build/main.js）。"""
     yt_cfg = cfg.get("youtube_ingest") or {}
     js_node = (yt_cfg.get("js_runtime_node") or "").strip()
     if not js_node:
         return None
-    script = Path("tools/bgutil-server/server/build/main.js").resolve()
+    script = Path("services/bgutil-server/server/build/main.js").resolve()
     if not script.exists():
         logger.warning(
             "bgutil server 脚本不存在，跳过启动 path=%s", script,
@@ -122,6 +122,20 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     )
     await db.init_db()
 
+    # YouTube 数据源 token 迁到独立文件后,清理 platform_connections 里遗留的 youtube 行
+    # (否则会作为「发布目标」候选冒出来)。幂等:先确保 token 落文件再删库行。
+    try:
+        from src.datastore import youtube_token
+        _purged = await youtube_token.purge_legacy()
+        if _purged:
+            logger.info(
+                "已清理遗留 youtube 连接记录 count=%s(YouTube 为数据源,不入发布账号表)", _purged,
+                layer="DATASTORE", component="YouTubeToken",
+            )
+    except Exception as _exc:  # noqa: BLE001
+        logger.warning("清理遗留 youtube 连接记录失败（不影响启动）err=%s", _exc,
+                       layer="DATASTORE", component="YouTubeToken")
+
     # 存量 B站账号昵称回填（用库内已存 cookie，无需重新登录；后台执行不阻塞启动）
     try:
         from src.web.routes.auth_import import backfill_bilibili_nicknames
@@ -130,31 +144,20 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
         logger.warning("B站昵称回填启动失败（不影响启动）err=%s", _exc,
                        layer="INTERACTION", component="AuthImport")
 
-    # 蚁小二账号自动同步（YIXIAOER_API_KEY 未设置时静默跳过）
-    try:
-        from src.publishers.publishers.yixiaoer import sync_yixiaoer_accounts
-        await sync_yixiaoer_accounts()
-    except Exception as _exc:
-        logger.warning(
-            "蚁小二账号同步失败（不影响启动）err=%s", _exc,
-            layer="PLATFORM", component="YixiaoerPublisher",
-        )
-
-    # 恢复未完成的 B站章节/字幕后台提交（OOM 重启后续传）
-    try:
-        from src.pipeline.publish_artifacts import resume_pending_bilibili_post_submissions
-        _recovered = await resume_pending_bilibili_post_submissions()
-        if _recovered:
-            logger.info(
-                "已恢复 %d 个待完成的 B站后台提交任务",
-                _recovered,
-                layer="PIPELINE", component="BilibiliPublish",
+    # 发布引擎账号同步（引擎未就绪时静默跳过）——后台执行,因引擎可能稍晚于主服务起来
+    async def _sync_engine_later() -> None:
+        await asyncio.sleep(8)   # 给引擎子进程启动+登录态加载留点时间
+        try:
+            from src.publishers.publishers.engine import sync_engine_accounts
+            await sync_engine_accounts()
+        except Exception as _exc:  # noqa: BLE001
+            logger.warning(
+                "引擎账号同步失败（不影响启动）err=%s", _exc,
+                layer="PLATFORM", component="EnginePublisher",
             )
-    except Exception as _exc:
-        logger.warning(
-            "B站后台提交恢复失败（不影响启动）err=%s", _exc,
-            layer="PIPELINE", component="BilibiliPublish",
-        )
+    asyncio.create_task(_sync_engine_later(), name="sync_engine_accounts")
+
+    # B站章节/字幕后台提交已迁至发布引擎（引擎内轮询审核），主项目不再恢复 pending 任务
 
     _unload_ollama_models(cfg)
 
@@ -229,7 +232,18 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
                 )
             await asyncio.sleep(scheduler_tick_sec)
 
+    # 端口注册表:主服务入口固定(登记真实端口);子服务端口由调度器动态分配。
+    # 必须在 start_subservices 前登记 main —— 前端 dev 启动时要注入主服务地址。
+    from src.web import services_registry as reg
+    _srv = cfg.get("server") or {}
+    reg.register("main", port=int(_srv.get("port", 8000) or 8000))
+    reg.register("bgutil", port=4416)   # bgutil 默认监听口,登记供 /api/services 查询
+
     _bgutil_proc = _start_bgutil_server(cfg)
+
+    # services/ 下的伴随子服务(发布引擎 + 可选前端 dev)随主服务一起拉起
+    from src.web.subservices import start_subservices, stop_subservices
+    _subservice_procs = start_subservices(cfg)
 
     monitor_task = asyncio.create_task(_monitor_scheduler_loop(), name="monitor_scheduler")
     bili_sampler_task: asyncio.Task[None] | None = (
@@ -315,9 +329,10 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
         if mgr:
             await mgr.close()
 
-        # 6. 停止外部子进程
+        # 6. 停止外部子进程(bgutil + services/ 伴随子服务)
         if _bgutil_proc is not None and _bgutil_proc.poll() is None:
             _bgutil_proc.terminate()
+        stop_subservices(_subservice_procs)
 
         # 7. 强制终止进程——DB 已关，daemon 线程（含 GPU 推理）随进程立即退出
         os._exit(0)

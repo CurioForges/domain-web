@@ -64,7 +64,7 @@ class JobCreateRequest(BaseModel):
     summary="创建任务",
     description=(
         "若已存在相同 `video_url` 的任务，直接返回该任务的 `job_id` 与当前 `status`；"
-        "否则新建（`queued`）。需再调用「启动管线」才会执行；`pipeline_params` 可选。"
+        "否则新建（`idle` 空闲待启）。需再调用「启动管线」才会排队执行；`pipeline_params` 可选。"
     ),
     response_model=JobCreateResponse,
 )
@@ -136,6 +136,30 @@ async def run_pipeline(job_id: str) -> StartPipelineResponse:
 async def delete_job(job_id: str) -> DeleteJobResponse:
     data = await get_manager().delete_job(job_id)
     return DeleteJobResponse.model_validate(data)
+
+
+class DequeueJobResponse(BaseModel):
+    ok: bool
+    job_id: str
+    status: str
+
+
+@router.post(
+    "/{job_id}/dequeue",
+    summary="退出运行队列(保留任务)",
+    description=(
+        "把排队中的任务移出运行队列、保留任务记录(转 `idle` 空闲待启),之后可再「启动管线」。"
+        "与删除不同:不删库记录、重启不会自动归队。运行中的任务无法退出队列(**409**,需走删除)。"
+    ),
+    response_model=DequeueJobResponse,
+    responses={
+        404: _JOB_NOT_FOUND,
+        409: {"description": "任务正在执行中,无法退出队列", "model": ApiErrorDetail},
+    },
+)
+async def dequeue_job(job_id: str) -> DequeueJobResponse:
+    data = await get_manager().dequeue_job(job_id)
+    return DequeueJobResponse.model_validate(data)
 
 
 @router.get(
@@ -219,24 +243,26 @@ async def get_cover(job_id: str) -> FileResponse:
 @router.get(
     "/{job_id}/publish-status",
     summary="各平台实时发布状态",
-    description="蚁小二平台经 taskSet 实时查询每平台成功/失败 + 账号；B站含视频链接。多数平台无可分享直链。",
+    description="B站含视频链接；引擎直发平台返回发布成败（多数平台无可分享直链）。",
 )
 async def get_publish_status(job_id: str) -> dict[str, Any]:
-    from src.publishers.publishers.yixiaoer import fetch_task_set_status
     data = await get_manager().get_job(job_id)
     pub = (((data.get("publish_data") or {}).get("outputs") or {}).get("publish")) or []
     items: list[dict[str, Any]] = []
-    seen: set[str] = set()
     for r in pub:
         plat = str(r.get("platform") or "")
-        if plat.startswith("yixiaoer"):
-            tsid = str(r.get("video_id") or "").strip()
-            if tsid and tsid not in seen:
-                seen.add(tsid)
-                items.extend(await fetch_task_set_status(tsid))
-        elif plat == "bilibili":
+        if plat == "bilibili":
             items.append({
                 "platform": "B站",
+                "account": None,
+                "status": "failed" if r.get("error") else "success",
+                "error": r.get("error"),
+                "open_url": r.get("url") or None,
+            })
+        elif plat.startswith("engine_"):
+            # 引擎直发：发布记录已落终态，直接据 error 字段判定（实时细节在发布引擎页看）
+            items.append({
+                "platform": plat.replace("engine_", ""),
                 "account": None,
                 "status": "failed" if r.get("error") else "success",
                 "error": r.get("error"),

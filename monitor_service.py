@@ -38,8 +38,11 @@ async def _http_create_and_run_job(video_url: str, *, channel_id: str | None = N
     """
     cfg = get_config()
     mc, sv = cfg.get("monitor") or {}, cfg.get("server") or {}
+    from src.web import services_registry as reg
     base = (
         str(mc.get("internal_api_base") or os.environ.get("INTERNAL_API_BASE_URL") or "").strip().rstrip("/")
+        # 自身地址优先取注册表(主服务实际监听口);回退 config.server.port
+        or reg.url_of("main")
         or f"http://127.0.0.1:{int(sv.get('port', 8000) or 8000)}"
     )
     keys = resolve_api_keys(cfg)
@@ -270,10 +273,11 @@ async def add_channel_config(
         component="Monitor",
     )
 
+    from src.datastore import youtube_token
     oauth_tok: str | None = None
-    yt_row = await connection_repository.get_latest_connection("youtube")
-    if yt_row and yt_row.access_token:
-        oauth_tok = yt_row.access_token.strip() or None
+    yt = await youtube_token.get()
+    if yt and yt.get("access_token"):
+        oauth_tok = str(yt["access_token"]).strip() or None
     api_key = os.environ.get("YOUTUBE_API_KEY", "").strip() or None
 
     cid, resolved_name = await resolve_youtube_channel_identity(
@@ -408,9 +412,10 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
     if not await monitor_repository.channel_exists(channel_id):
         raise HTTPException(status_code=404, detail="频道不在监控列表，请先 POST /api/v1/monitor/channels")
 
-    yt_conn = await connection_repository.get_latest_connection("youtube")
-    access_token = str(yt_conn.access_token or "").strip() if yt_conn else ""
-    refresh_token = yt_conn.refresh_token if yt_conn else None
+    from src.datastore import youtube_token
+    yt_conn = await youtube_token.get()
+    access_token = str((yt_conn or {}).get("access_token") or "").strip()
+    refresh_token = (yt_conn or {}).get("refresh_token") if yt_conn else None
     api_key = os.environ.get("YOUTUBE_API_KEY", "").strip() or None
 
     if not access_token and not api_key:
