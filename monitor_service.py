@@ -654,8 +654,9 @@ async def poll_due_channels_once(*, max_results: int = 1, force_all: bool = Fals
         fail_str = "；".join(f"{f['channel_id']}({f['reason']})" for f in failed_channels) or "无"
         _emit = logger.warning if failed_channels else logger.info
         _emit(
-            "频道轮询汇总 发现新视频 %d [%s]  失败 %d [%s]",
-            len(discovered_all), disc_str, len(failed_channels), fail_str,
+            "频道轮询汇总 成功 %d/%d 发现新视频 %d [%s]  失败 %d [%s]",
+            polled, len(due_channels), len(discovered_all), disc_str,
+            len(failed_channels), fail_str,
             layer="MONITOR", component="MonitorScheduler",
         )
 
