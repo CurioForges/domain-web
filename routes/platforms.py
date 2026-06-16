@@ -9,7 +9,6 @@ from fastapi import APIRouter, HTTPException, Query
 
 from src.common.platform import BilibiliAdapter
 from src.common.platform.bilibili import bilibili_cookies_from_connection
-from src.common.platform import yixiaoer_stats
 from src.common import logger
 from src.datastore import connection_repository, job_repository, snapshot_repository, stats_repository
 from src.datastore.models import PlatformConnection  # noqa: F401 — used in _pick_bilibili_conn type hint
@@ -23,34 +22,25 @@ router = APIRouter(prefix="/api/v1/platforms", tags=["platforms"])
     description="返回当前已连接平台的凭据状态（是否连接、是否过期、更新时间）。",
 )
 async def get_platform_status() -> dict[str, Any]:
-    """返回当前已连接的平台凭据状态（单用户视角）。"""
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    """返回数据源状态。数据源只有 YouTube(独立 token 文件,走 API 采集视频)。
+
+    发布账号(抖音/快手/小红书/视频号/B站)是另一类东西,走发布引擎的浏览器持久会话,
+    在发布引擎页管理,不在此列 —— 二者彻底分开。
+    """
+    from src.datastore import youtube_token
+    yt = await youtube_token.get()
     items: list[dict[str, Any]] = []
-    rows = await connection_repository.list_all()
-
-    for row in rows:
-        expires_at = row.token_expires_at
-        expired = False
-        expires_in_sec: int | None = None
-        if expires_at is not None:
-            expires_in_sec = int((expires_at - now).total_seconds())
-            expired = expires_in_sec <= 0
-        items.append(
-            {
-                "data_id": row.data_id,
-                "provider": row.provider,
-                "nickname": row.nickname,
-                "display_name": row.display_name,
-                "connected": bool(row.access_token),
-                "has_refresh": bool(row.refresh_token),
-                "token_expires_at": expires_at.isoformat() if expires_at else None,
-                "expires_in_sec": expires_in_sec,
-                "expired": expired,
-                "updated_at": row.updated_at.isoformat(),
-            }
-        )
-
-    items.sort(key=lambda x: (x["provider"], x["updated_at"]), reverse=False)
+    if yt:
+        items.append({
+            "provider": "youtube",
+            "display_name": "YouTube",
+            "nickname": None,
+            "connected": bool(yt.get("access_token")),
+            "has_refresh": bool(yt.get("refresh_token")),
+            "token_expires_at": yt.get("token_expires_at"),
+            "expired": bool(yt.get("expired")),
+            "updated_at": yt.get("updated_at"),
+        })
     return {"count": len(items), "items": items}
 
 
@@ -262,154 +252,6 @@ async def sample_all_bili_once() -> int:
     return ok
 
 
-# 蚁小二作品指标 → 统一字段（各平台 contentData 字段名不同，缺失按 0 计）
-_YXE_VIEW_KEYS = ("play",)
-_YXE_LIKE_KEYS = ("great", "like")          # 抖音/视频号=great、快手=like（各平台二选一，不会重复计）
-_YXE_COMMENT_KEYS = ("comment",)
-_YXE_SHARE_KEYS = ("share", "forward")      # 视频号 forward=转发，并入分享
-_YXE_FAV_KEYS = ("collect",)                # 收藏（抖音/快手有，视频号无）
-
-
-def _yxe_sum(works: list[dict[str, Any]], keys: tuple[str, ...]) -> float:
-    total = 0.0
-    for w in works:
-        m = w.get("metrics") or {}
-        for k in keys:
-            v = m.get(k)
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                total += v
-    return total
-
-
-def _build_yixiaoer_dashboard_payload(
-    provider: str,
-    account_id: str,
-    overview: dict[str, Any] | None,
-    content: dict[str, Any],
-) -> dict[str, Any]:
-    """组装蚁小二账号数据看板 payload：统一 summary + 账号概览原生时序 + 动态列作品表。"""
-    works = content.get("works") or []
-    head = content.get("head") or []
-    head_keys = {h.get("key") for h in head}
-
-    total_views = _yxe_sum(works, _YXE_VIEW_KEYS)
-    total_likes = _yxe_sum(works, _YXE_LIKE_KEYS)
-    total_comments = _yxe_sum(works, _YXE_COMMENT_KEYS)
-    total_shares = _yxe_sum(works, _YXE_SHARE_KEYS)
-    total_favorites = _yxe_sum(works, _YXE_FAV_KEYS)
-    video_count = len(works)
-    avg_views = round(total_views / video_count, 2) if video_count else 0.0
-    # 综合互动率 =（点赞+收藏+分享+评论）/ 播放（蚁小二无投币/弹幕），口径与 B站 综合互动率一致
-    engagement = round(
-        (total_likes + total_favorites + total_shares + total_comments) / total_views * 100, 2
-    ) if total_views else 0.0
-
-    # 评估有效播放时长：仅视频号有「均播放时长」(playTime, 秒)；Σ(播放 × 均播时长)
-    effective_hours: float | None = None
-    if "playTime" in head_keys:
-        eff_sec = 0.0
-        for w in works:
-            m = w.get("metrics") or {}
-            play = m.get("play") or 0
-            ptime = m.get("playTime") or 0
-            if isinstance(play, (int, float)) and isinstance(ptime, (int, float)):
-                eff_sec += play * ptime
-        effective_hours = round(eff_sec / 3600, 1)
-
-    om = (overview or {}).get("metrics") or {}
-    follower = None
-    for k in ("totalFansCount", "fansCount"):
-        if om.get(k) and om[k].get("value") is not None:
-            follower = om[k]["value"]
-            break
-
-    # 账号概览原生按日时序（仅保留有数据点的指标，供前端增长曲线选择）
-    series = [
-        {"key": k, "name": v.get("name") or k, "points": v.get("series") or []}
-        for k, v in om.items()
-        if v.get("series")
-    ]
-
-    channel = {
-        "name": (overview or {}).get("name") or "",
-        "avatar": (overview or {}).get("avatar") or "",
-        "uid": account_id,
-        "follower": follower,
-    }
-    return {
-        "provider": provider,
-        "channel": channel,
-        "summary": {
-            "video_count": video_count,
-            "total_views": int(total_views),
-            "total_likes": int(total_likes),
-            "total_comments": int(total_comments),
-            "total_shares": int(total_shares),
-            "follower_count": int(follower) if follower is not None else None,
-            "avg_views_per_video": avg_views,
-            "engagement_rate_pct": engagement,
-            "effective_hours": effective_hours,
-            # 账号级封面点击率（抖音独有；用于补足抖音无完播率时的第 8 个诊断）
-            "cover_click_ratio": (om.get("coverClickRatio") or {}).get("value"),
-        },
-        "series": series,
-        "head": head,
-        "works": works,
-    }
-
-
-@router.get(
-    "/yixiaoer",
-    summary="蚁小二账号统计数据",
-    description=(
-        "返回经蚁小二发布账号（抖音/快手/视频号等）的统计看板数据"
-        "（summary/series/head/works）。默认走数据库缓存（1小时），force=1 强制刷新。"
-    ),
-)
-async def get_yixiaoer_data(
-    connection_id: str = Query(description="蚁小二连接 ID"),
-    force: int = Query(default=0, ge=0, le=1, description="是否强制刷新：1=绕过缓存重新抓取"),
-) -> dict[str, Any]:
-    """蚁小二账号数据端点（缓存 1 小时；force=1 强制刷新）。"""
-    row = await connection_repository.get_connection_by_id(connection_id)
-    if row is None or not str(row.provider or "").startswith("yixiaoer_"):
-        raise HTTPException(status_code=404, detail=f"未找到蚁小二连接 connection_id={connection_id}")
-    platform = str(row.refresh_token or "").strip()       # 中文平台名（如「抖音」）
-    account_id = str(row.access_token or "").strip()       # platformAccountId
-    if not platform or not account_id:
-        raise HTTPException(status_code=400, detail="蚁小二连接缺少平台名或账号 ID，无法取数")
-
-    snap_key = f"stats_{connection_id}"
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    snap = await snapshot_repository.get_snapshot(row.provider, snap_key)
-
-    stale = snap is None or (now - snap.fetched_at) >= timedelta(hours=1)
-    if snap is not None and not stale and force == 0:
-        payload = dict(snap.payload or {})
-        payload.setdefault("meta", {})
-        payload["meta"].update({
-            "cache": "hit",
-            "fetched_at": snap.fetched_at.isoformat(),
-            "updated_at": snap.updated_at.isoformat(),
-        })
-        return payload
-
-    try:
-        overview = await yixiaoer_stats.fetch_account_overview(platform, account_id)
-        content = await yixiaoer_stats.fetch_content_overviews(platform, account_id)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"蚁小二数据拉取失败: {e}") from e
-
-    payload = _build_yixiaoer_dashboard_payload(row.provider, account_id, overview, content)
-    payload["meta"] = {
-        "cache": "miss", "fetched_at": now.isoformat(), "forced": bool(force),
-        "connection_id": connection_id, "platform": platform,
-        "has_overview": overview is not None,
-    }
-    await snapshot_repository.upsert_snapshot(
-        provider=row.provider, key=snap_key, payload=payload, fetched_at=now, updated_at=now,
-    )
-    return payload
 
 
 @router.get(

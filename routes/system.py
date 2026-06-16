@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from src.datastore import get_db_manager
+from src.web import services_registry as reg
 
 router = APIRouter(tags=["system"])
 
@@ -14,6 +15,16 @@ router = APIRouter(tags=["system"])
 )
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@router.get(
+    "/api/services",
+    summary="子服务端口通报",
+    description="返回主服务及各伴随子服务(发布引擎/前端/bgutil)的实时地址。"
+                "端口由调度器启动时动态分配,前端/外部据此发现服务,无需手配。",
+)
+async def services() -> dict[str, dict]:
+    return reg.as_dict()
 
 
 @router.get(

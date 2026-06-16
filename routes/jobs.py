@@ -64,7 +64,7 @@ class JobCreateRequest(BaseModel):
     summary="创建任务",
     description=(
         "若已存在相同 `video_url` 的任务，直接返回该任务的 `job_id` 与当前 `status`；"
-        "否则新建（`queued`）。需再调用「启动管线」才会执行；`pipeline_params` 可选。"
+        "否则新建（`idle` 空闲待启）。需再调用「启动管线」才会排队执行；`pipeline_params` 可选。"
     ),
     response_model=JobCreateResponse,
 )
@@ -136,6 +136,30 @@ async def run_pipeline(job_id: str) -> StartPipelineResponse:
 async def delete_job(job_id: str) -> DeleteJobResponse:
     data = await get_manager().delete_job(job_id)
     return DeleteJobResponse.model_validate(data)
+
+
+class DequeueJobResponse(BaseModel):
+    ok: bool
+    job_id: str
+    status: str
+
+
+@router.post(
+    "/{job_id}/dequeue",
+    summary="退出运行队列(保留任务)",
+    description=(
+        "把排队中的任务移出运行队列、保留任务记录(转 `idle` 空闲待启),之后可再「启动管线」。"
+        "与删除不同:不删库记录、重启不会自动归队。运行中的任务无法退出队列(**409**,需走删除)。"
+    ),
+    response_model=DequeueJobResponse,
+    responses={
+        404: _JOB_NOT_FOUND,
+        409: {"description": "任务正在执行中,无法退出队列", "model": ApiErrorDetail},
+    },
+)
+async def dequeue_job(job_id: str) -> DequeueJobResponse:
+    data = await get_manager().dequeue_job(job_id)
+    return DequeueJobResponse.model_validate(data)
 
 
 @router.get(
@@ -219,29 +243,57 @@ async def get_cover(job_id: str) -> FileResponse:
 @router.get(
     "/{job_id}/publish-status",
     summary="各平台实时发布状态",
-    description="蚁小二平台经 taskSet 实时查询每平台成功/失败 + 账号；B站含视频链接。多数平台无可分享直链。",
+    description=(
+        "各平台统一返回 {platform, label, status, error, open_url}，不分平台特判。"
+        "open_url 由发布引擎产出、经回调落 publish_record（platform_url）；主服务不构造任何平台链接。"
+    ),
 )
 async def get_publish_status(job_id: str) -> dict[str, Any]:
-    from src.publishers.publishers.yixiaoer import fetch_task_set_status
+    from src.datastore import publish_record_repository
+
     data = await get_manager().get_job(job_id)
-    pub = (((data.get("publish_data") or {}).get("outputs") or {}).get("publish")) or []
+    outputs = ((data.get("publish_data") or {}).get("outputs") or {})
+    payload = data.get("publish_payload") or {}
+    # 派发结果(可能是 fire-and-forget 提交态/失败/旧全量),按平台收敛;outputs 优先,payload 兜底
+    dispatch: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for src in (outputs.get("publish") or [], payload.get("publish_results") or []):
+        for r in src:
+            if not isinstance(r, dict):
+                continue
+            plat = str(r.get("platform") or "")
+            if plat and plat not in dispatch:
+                dispatch[plat] = r
+                order.append(plat)
+    # 引擎回调落库的权威结果(含引擎产出的 platform_url)
+    rec_by_plat = {str(r.get("platform")): r for r in await publish_record_repository.list_by_job(job_id)}
+    for plat in rec_by_plat:
+        if plat not in dispatch:
+            order.append(plat)
+
     items: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for r in pub:
-        plat = str(r.get("platform") or "")
-        if plat.startswith("yixiaoer"):
-            tsid = str(r.get("video_id") or "").strip()
-            if tsid and tsid not in seen:
-                seen.add(tsid)
-                items.extend(await fetch_task_set_status(tsid))
-        elif plat == "bilibili":
-            items.append({
-                "platform": "B站",
-                "account": None,
-                "status": "failed" if r.get("error") else "success",
-                "error": r.get("error"),
-                "open_url": r.get("url") or None,
-            })
+    for plat in order:
+        key = plat[len("engine_"):] if plat.startswith("engine_") else plat
+        label = "B站" if plat == "bilibili" else key
+        rec = rec_by_plat.get(plat)
+        r = dispatch.get(plat) or {}
+        # url 一律取自引擎(publish_record.platform_url 优先;旧任务回退当时同步落在结果里的 url)。
+        # 主服务绝不自己拼平台链接 —— 引擎没给就没有。
+        url = (rec.get("platform_url") if rec else None) or (r.get("url") or None)
+        if r.get("error"):
+            status = "failed"
+        elif rec or url or r.get("video_id"):
+            status = "success"
+        else:
+            status = "pending"   # fire-and-forget 已提交,待引擎回调
+        items.append({
+            "platform": key,
+            "label": label,
+            "account": None,
+            "status": status,
+            "error": r.get("error"),
+            "open_url": url if status == "success" else None,
+        })
     return {"items": items}
 
 

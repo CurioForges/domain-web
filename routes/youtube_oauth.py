@@ -128,14 +128,9 @@ async def youtube_callback(
     if expires_in > 0:
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
 
-    await connection_repository.upsert_connection(
-        provider="youtube",
-        display_name="youtube",
-        access_token=access,
-        refresh_token=refresh,
-        token_expires_at=expires_at,
-        updated_at=datetime.now(timezone.utc),
-    )
+    # YouTube 是独立数据源,token 存独立文件(不进 platform_connections,不参与发布目标)
+    from src.datastore import youtube_token
+    youtube_token.save(access_token=access, refresh_token=refresh, token_expires_at=expires_at)
 
     logger.info("YouTube OAuth 完成", layer="INTERACTION", component="YouTubeOAuth")
     return HTMLResponse(
