@@ -48,6 +48,16 @@ async def list_connections() -> ConnectionListResponse:
     return ConnectionListResponse(count=len(items), items=items)
 
 
+@router.post(
+    "/sync-engine",
+    summary="同步发布引擎账号",
+    description="从发布引擎拉取已登录账号 upsert 成 engine_* 连接,并剪除引擎已删除的账号连接(级联清理频道绑定)。",
+)
+async def sync_engine() -> dict[str, int]:
+    from src.publishers.publishers.engine import sync_engine_accounts
+    return await sync_engine_accounts()
+
+
 @router.delete(
     "/{connection_id}",
     response_model=DeleteConnectionResponse,

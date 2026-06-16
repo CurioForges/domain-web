@@ -243,31 +243,57 @@ async def get_cover(job_id: str) -> FileResponse:
 @router.get(
     "/{job_id}/publish-status",
     summary="各平台实时发布状态",
-    description="B站含视频链接；引擎直发平台返回发布成败（多数平台无可分享直链）。",
+    description=(
+        "各平台统一返回 {platform, label, status, error, open_url}，不分平台特判。"
+        "open_url 由发布引擎产出、经回调落 publish_record（platform_url）；主服务不构造任何平台链接。"
+    ),
 )
 async def get_publish_status(job_id: str) -> dict[str, Any]:
+    from src.datastore import publish_record_repository
+
     data = await get_manager().get_job(job_id)
-    pub = (((data.get("publish_data") or {}).get("outputs") or {}).get("publish")) or []
+    outputs = ((data.get("publish_data") or {}).get("outputs") or {})
+    payload = data.get("publish_payload") or {}
+    # 派发结果(可能是 fire-and-forget 提交态/失败/旧全量),按平台收敛;outputs 优先,payload 兜底
+    dispatch: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for src in (outputs.get("publish") or [], payload.get("publish_results") or []):
+        for r in src:
+            if not isinstance(r, dict):
+                continue
+            plat = str(r.get("platform") or "")
+            if plat and plat not in dispatch:
+                dispatch[plat] = r
+                order.append(plat)
+    # 引擎回调落库的权威结果(含引擎产出的 platform_url)
+    rec_by_plat = {str(r.get("platform")): r for r in await publish_record_repository.list_by_job(job_id)}
+    for plat in rec_by_plat:
+        if plat not in dispatch:
+            order.append(plat)
+
     items: list[dict[str, Any]] = []
-    for r in pub:
-        plat = str(r.get("platform") or "")
-        if plat == "bilibili":
-            items.append({
-                "platform": "B站",
-                "account": None,
-                "status": "failed" if r.get("error") else "success",
-                "error": r.get("error"),
-                "open_url": r.get("url") or None,
-            })
-        elif plat.startswith("engine_"):
-            # 引擎直发：发布记录已落终态，直接据 error 字段判定（实时细节在发布引擎页看）
-            items.append({
-                "platform": plat.replace("engine_", ""),
-                "account": None,
-                "status": "failed" if r.get("error") else "success",
-                "error": r.get("error"),
-                "open_url": r.get("url") or None,
-            })
+    for plat in order:
+        key = plat[len("engine_"):] if plat.startswith("engine_") else plat
+        label = "B站" if plat == "bilibili" else key
+        rec = rec_by_plat.get(plat)
+        r = dispatch.get(plat) or {}
+        # url 一律取自引擎(publish_record.platform_url 优先;旧任务回退当时同步落在结果里的 url)。
+        # 主服务绝不自己拼平台链接 —— 引擎没给就没有。
+        url = (rec.get("platform_url") if rec else None) or (r.get("url") or None)
+        if r.get("error"):
+            status = "failed"
+        elif rec or url or r.get("video_id"):
+            status = "success"
+        else:
+            status = "pending"   # fire-and-forget 已提交,待引擎回调
+        items.append({
+            "platform": key,
+            "label": label,
+            "account": None,
+            "status": status,
+            "error": r.get("error"),
+            "open_url": url if status == "success" else None,
+        })
     return {"items": items}
 
 

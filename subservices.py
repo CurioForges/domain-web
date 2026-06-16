@@ -73,7 +73,9 @@ def start_subservices(cfg: dict) -> list["subprocess.Popen"]:
         else:
             port = reg.register("publish_engine")
             p = _spawn("发布引擎", "PublishEngine", [str(py), "run.py"], eng, port,
-                       env={"PUBLISH_ENGINE_PORT": str(port)})
+                       env={"PUBLISH_ENGINE_PORT": str(port),
+                            # 引擎登录成功后回推此地址,通知主服务同步账号(事件驱动,免轮询)
+                            "MAIN_BASE": reg.url_of("main") or "http://127.0.0.1:8000"})
             if p:
                 procs.append(p)
 
