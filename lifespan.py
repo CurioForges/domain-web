@@ -283,13 +283,9 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     startup_check_mode = str(startup_check_cfg.get("mode", "quick") or "quick")
     from src.web.startup_check import run_startup_check_async
     run_startup_check_async(enabled=startup_check_enabled, mode=startup_check_mode)
-    try:
-        import tomllib
-        _pyproject = Path(__file__).parent.parent.parent / "pyproject.toml"
-        _ver = tomllib.loads(_pyproject.read_text())["project"]["version"]
-    except Exception:
-        _ver = "unknown"
-    logger.info("web layer ready version=%s", _ver, layer="INTERACTION", component="Web")
+    from src.common import get_app_version
+    logger.info("web layer ready version=%s", get_app_version(),
+                layer="INTERACTION", component="Web")
     try:
         yield
     finally:
