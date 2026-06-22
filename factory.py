@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 
-from src.common import get_config
+from src.common import get_app_version, get_config
 from src.web.config_keys import resolve_api_keys
 from src.web.lifespan import lifespan
 from src.web.middleware import AuthMiddleware, ErrorHandler, RateLimiter, RequestLogger
@@ -28,7 +28,7 @@ def build_app() -> FastAPI:
 
     app = FastAPI(
         title="GCP — Global Content Provider",
-        version="2.1.0",
+        version=get_app_version(),
         description="HTTP 交互层（web）",
         lifespan=lifespan,
     )

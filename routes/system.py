@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from src.common import get_app_version
 from src.datastore import get_db_manager
 from src.web import services_registry as reg
 
@@ -11,10 +12,10 @@ router = APIRouter(tags=["system"])
 @router.get(
     "/health",
     summary="健康检查",
-    description="用于确认 API 服务进程是否存活。",
+    description="用于确认 API 服务进程是否存活;附带主项目版本号(前端展示用)。",
 )
 async def health() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "ok", "version": get_app_version()}
 
 
 @router.get(
