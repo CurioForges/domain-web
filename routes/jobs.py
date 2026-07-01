@@ -123,6 +123,28 @@ async def run_pipeline(job_id: str) -> StartPipelineResponse:
     return StartPipelineResponse.model_validate(data)
 
 
+class PublishJobRequest(BaseModel):
+    connection_ids: list[str] = Field(
+        ..., min_length=1, description="发布目标 connection_id 列表(至少一个)"
+    )
+
+
+@router.post(
+    "/{job_id}/publish",
+    summary="设定发布目标并发布",
+    description=(
+        "为任务(重新)设定发布目标 `connection_ids`(写入 `pipeline_params` 的 "
+        "`publish_to_platform`+`publish_targets`),随后按 publish_only 触发发布。"
+        "用于手动建任务时未设目标、完成后补设目标发布,或更换目标重发。"
+    ),
+    response_model=StartPipelineResponse,
+    responses={404: _JOB_NOT_FOUND, 409: {"description": "任务正在执行中或已在队列", "model": ApiErrorDetail}},
+)
+async def publish_job(job_id: str, body: PublishJobRequest) -> StartPipelineResponse:
+    data = await get_manager().publish_job(job_id, body.connection_ids)
+    return StartPipelineResponse.model_validate(data)
+
+
 @router.delete(
     "/{job_id}",
     summary="停止并删除任务",
