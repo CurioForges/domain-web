@@ -19,6 +19,10 @@ from src.datastore import get_db_manager, monitor_repository, connection_reposit
 
 DEFAULT_MONITOR_POLL_INTERVAL = 3600
 _CHANNEL_FAILURE_COOLDOWN_UNTIL: dict[str, datetime] = {}
+# RSS 全局熔断：YouTube 按 IP 限流 feeds 端点是全局性的，任一频道 RSS 失败即熔断，
+# 此后此时长内所有频道跳过 RSS、直连 Data API，避免每频道每轮都白打一次必失败的 RSS。
+_RSS_BLOCK_COOLDOWN_SEC = 3600
+_RSS_BLOCKED_UNTIL: datetime | None = None
 
 
 def _to_iso(dt: Any) -> str | None:
@@ -441,13 +445,49 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
         client_secret=(oauth.get("client_secret") or "") or None,
     )
 
-    # 探测最近视频用 RSS feed：零 Data API 配额、无需凭据，仅判断有无新视频。
-    try:
-        recent = await adapter.fetch_channel_recent_videos_via_rss(
-            channel_id=channel_id, max_results=max_results
-        )
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"YouTube RSS 轮询失败: {type(e).__name__}: {e}") from e
+    # 探测最近视频：优先 RSS feed（零 Data API 配额、无需凭据）。RSS 处于全局熔断期时直接
+    # 跳过、走 Data API uploads 播放列表（1 配额/次，credential 在上方已保证存在）。任一频道
+    # RSS 失败即触发熔断，此后 _RSS_BLOCK_COOLDOWN_SEC 内所有频道都不再尝试 RSS。两者皆败报 502。
+    global _RSS_BLOCKED_UNTIL
+    now_ts = datetime.now(timezone.utc)
+    recent: list[dict[str, Any]] | None = None
+    rss_err: Exception | None = None
+
+    if _RSS_BLOCKED_UNTIL is None or _RSS_BLOCKED_UNTIL <= now_ts:
+        try:
+            recent = await adapter.fetch_channel_recent_videos_via_rss(
+                channel_id=channel_id, max_results=max_results
+            )
+            _RSS_BLOCKED_UNTIL = None   # RSS 恢复，解除熔断
+        except Exception as e:  # noqa: BLE001
+            rss_err = e
+            # 网络波动（传输/超时类）已在 adapter 内重试仍失败 → 视为瞬时、大概率本机局部问题，
+            # 本轮回退 API 但不熔断，下轮继续试 RSS；HTTP 状态错误（404/5xx，YouTube 按 IP 封禁
+            # feeds 端点）才是全局性持续故障 → 触发熔断，此后所有频道跳过 RSS。
+            if isinstance(e, httpx.TransportError):
+                logger.warning(
+                    "监控 RSS 网络波动，本轮回退 Data API（不熔断）channel_id=%s err=%s: %s",
+                    channel_id, type(e).__name__, e,
+                    layer="MONITOR", component="Monitor",
+                )
+            else:
+                _RSS_BLOCKED_UNTIL = now_ts + timedelta(seconds=_RSS_BLOCK_COOLDOWN_SEC)
+                logger.warning(
+                    "监控 RSS 探测失败，全局熔断 %ds 内所有频道直连 Data API channel_id=%s err=%s: %s",
+                    _RSS_BLOCK_COOLDOWN_SEC, channel_id, type(e).__name__, e,
+                    layer="MONITOR", component="Monitor",
+                )
+
+    if recent is None:
+        try:
+            recent = await adapter.fetch_channel_recent_videos_via_playlist(
+                channel_id=channel_id, max_results=max_results
+            )
+        except Exception as api_err:  # noqa: BLE001
+            detail = f"YouTube 轮询失败: API {type(api_err).__name__}: {api_err}"
+            if rss_err is not None:
+                detail += f"; RSS {type(rss_err).__name__}: {rss_err}"
+            raise HTTPException(status_code=502, detail=detail) from api_err
 
     now = datetime.now(timezone.utc)
     inserted = 0
