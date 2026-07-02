@@ -15,7 +15,7 @@ from src.common import get_config, logger
 from src.web.config_keys import resolve_api_keys
 from src.common.platform import YouTubeAdapter
 from src.common.platform.youtube_oauth import youtube_oauth_settings
-from src.datastore import get_db_manager, monitor_repository, connection_repository
+from src.datastore import get_db_manager, monitor_repository
 
 DEFAULT_MONITOR_POLL_INTERVAL = 3600
 _CHANNEL_FAILURE_COOLDOWN_UNTIL: dict[str, datetime] = {}
@@ -445,6 +445,30 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
         client_secret=(oauth.get("client_secret") or "") or None,
     )
 
+    # OAuth access_token 仅 1 小时有效。RSS 不需鉴权、以往掩盖了过期；改走 Data API 兜底后，
+    # 过期 token 会直接 401。故探测前主动检查：已过期且具备刷新条件时，刷新一次并持久化到
+    # youtube_token 文件，令后续 RSS 兜底 playlist / videos.list 全部使用新 token。
+    if (
+        access_token
+        and (yt_conn or {}).get("expired")
+        and refresh_token
+        and oauth.get("client_id")
+        and oauth.get("client_secret")
+    ):
+        try:
+            await adapter.refresh_token()
+            new_at = str(getattr(adapter, "_access_token", "") or "").strip()
+            if new_at:
+                youtube_token.save(
+                    access_token=new_at,
+                    refresh_token=refresh_token,
+                    token_expires_at=getattr(adapter, "_access_token_expires_at", None),
+                )
+                access_token = new_at
+                logger.info("监控 YouTube token 已过期，已主动刷新并持久化", layer="MONITOR", component="Monitor")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("监控 YouTube token 主动刷新失败 err=%s", e, layer="MONITOR", component="Monitor")
+
     # 探测最近视频：优先 RSS feed（零 Data API 配额、无需凭据）。RSS 处于全局熔断期时直接
     # 跳过、走 Data API uploads 播放列表（1 配额/次，credential 在上方已保证存在）。任一频道
     # RSS 失败即触发熔断，此后 _RSS_BLOCK_COOLDOWN_SEC 内所有频道都不再尝试 RSS。两者皆败报 502。
@@ -527,10 +551,9 @@ async def poll_channel_once(channel_id: str, *, max_results: int) -> dict[str, A
                     refreshed_token = str(getattr(adapter, "_access_token", "") or "").strip()
                     refreshed_expires_at = getattr(adapter, "_access_token_expires_at", None)
                     if refreshed_token:
-                        await connection_repository.update_access_token(
-                            "youtube",
+                        youtube_token.save(
                             access_token=refreshed_token,
-                            updated_at=datetime.now(timezone.utc),
+                            refresh_token=refresh_token,
                             token_expires_at=refreshed_expires_at,
                         )
                         retried_with_refresh = True
