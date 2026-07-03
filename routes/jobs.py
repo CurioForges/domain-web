@@ -52,6 +52,10 @@ class JobCreateRequest(BaseModel):
 
     video_url: str
     target_lang: str
+    task_type: str = Field(
+        default="video_translate",
+        description="任务类型(决定走哪条管线,见 src/task/pipelines 注册表);默认视频本地化。",
+    )
     priority: int = Field(default=5, ge=0, le=10)
     pipeline_params: dict[str, Any] | None = Field(
         default=None,
@@ -74,6 +78,7 @@ async def create_job(body: JobCreateRequest) -> JobCreateResponse:
         target_lang=body.target_lang,
         priority=body.priority,
         pipeline_params=body.pipeline_params,
+        task_type=body.task_type,
     )
     return JobCreateResponse.model_validate(data)
 
@@ -338,8 +343,10 @@ async def get_job_metrics(job_id: str, platform: str | None = Query(default=None
 )
 async def list_jobs(
     status: str | None = Query(default=None, description="按状态过滤，不传则全部"),
+    task_type: str | None = Query(default=None, description="按任务类型过滤，不传则全部"),
     page: int = Query(default=1, ge=1, description="页码，从 1 起"),
     page_size: int = Query(default=20, ge=1, le=200, description="每页条数，最大 200"),
 ) -> JobListResponse:
-    data = await get_manager().list_jobs(status=status, page=page, page_size=page_size)
+    data = await get_manager().list_jobs(status=status, page=page, page_size=page_size,
+                                         task_type=task_type)
     return JobListResponse.model_validate(data)
