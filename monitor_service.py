@@ -12,6 +12,7 @@ from fastapi import HTTPException
 import httpx
 
 from src.common import get_config, logger
+from src.common.timeutil import iso_utc
 from src.web.config_keys import resolve_api_keys
 from src.common.platform import YouTubeAdapter
 from src.common.platform.youtube_oauth import youtube_oauth_settings
@@ -29,7 +30,7 @@ def _to_iso(dt: Any) -> str | None:
     if dt is None:
         return None
     try:
-        return dt.isoformat()
+        return iso_utc(dt)   # naive(库里 UTC)补 +00:00,避免前端当本地时偏移
     except Exception:
         return str(dt)
 

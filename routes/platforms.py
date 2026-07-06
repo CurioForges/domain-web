@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query
 from src.common.platform import BilibiliAdapter
 from src.common.platform.bilibili import bilibili_cookies_from_connection
 from src.common import logger
+from src.common.timeutil import iso_utc
 from src.datastore import connection_repository, job_repository, snapshot_repository, stats_repository
 from src.datastore.models import PlatformConnection  # noqa: F401 — used in _pick_bilibili_conn type hint
 
@@ -114,11 +115,6 @@ _BILI_METRIC_KEYS = ("views", "likes", "danmaku", "comments", "favorites", "coin
 # 完播率/粉丝观看率等深度字段经字段级合并保留历史值。
 _FULL_REFRESH_DAYS = 30
 
-# 采样器定向 enrich 阈值：仅当某视频播放量较上次「大幅变化」(同时满足比例与绝对量)，
-# 才花一次单视频请求刷新它的完播率/粉丝观看率等深度数据；全新视频也补一次。
-_BIG_CHANGE_RATIO = 0.2   # 较上次增长 ≥20%
-_BIG_CHANGE_MIN = 30      # 且绝对增量 ≥30，避免小视频抖动频繁触发
-
 
 def _merge_videos_by_bvid(
     prev: list[dict[str, Any]],
@@ -174,84 +170,6 @@ async def _record_bili_video_metrics(videos: list[dict[str, Any]], sampled_at: d
             )
     except Exception as e:  # noqa: BLE001
         logger.warning("B站 指标时序落库失败（忽略）：%s", e, layer="PLATFORM", component="BiliStats")
-
-
-async def _sample_one_bili(row) -> None:
-    """后台小时级采样单账号：批量列表(无 enrich)→ 字段级并入快照 + 落绝对值时序。"""
-    cookies = bilibili_cookies_from_connection(row)
-    adapter = BilibiliAdapter(
-        sessdata=cookies.get("SESSDATA", ""),
-        bili_jct=cookies.get("bili_jct", ""),
-        dedeuserid=cookies.get("DedeUserID", ""),
-    )
-    await adapter.authenticate()
-    channel = await adapter.fetch_channel_stats()
-    if row.nickname:
-        channel["name"] = row.nickname
-    videos = await adapter.fetch_all_videos_with_stats(max_pages=200, page_size=30, enrich_archive=False)
-
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    snap_key = f"full_data_{row.data_id}"
-    snap = await snapshot_repository.get_snapshot("bilibili", snap_key)
-    prev = (snap.payload or {}).get("videos") if snap else None
-    prev_list = prev if isinstance(prev, list) else []
-    prev_by_id = {str(v.get("bvid") or ""): v for v in prev_list if v.get("bvid")}
-
-    # 以视频为单位：仅对播放量大幅变化的视频(及全新视频)单独 enrich，刷新完播率/粉丝观看率
-    enriched_n = 0
-    for v in videos:
-        b = str(v.get("bvid") or "")
-        if not b:
-            continue
-        pv = prev_by_id.get(b)
-        if pv is None:
-            big = True   # 全新视频，补一次深度数据
-        else:
-            old = pv.get("views") or 0
-            delta = (v.get("views") or 0) - old
-            big = old > 0 and delta >= _BIG_CHANGE_MIN and delta / old >= _BIG_CHANGE_RATIO
-        if big:
-            try:
-                v.update(await adapter._fetch_archive_creative_stats(b))
-                enriched_n += 1
-            except Exception:  # noqa: BLE001
-                pass
-
-    merged = _merge_videos_by_bvid(prev_list, videos)  # 字段级:保留完播率等
-
-    payload = _build_bilibili_dashboard_payload(channel=channel, videos=merged)
-    payload["meta"] = {
-        "cache": "miss", "fetched_at": now.isoformat(), "connection_id": row.data_id,
-        "fetched_count": len(videos), "accumulated_count": len(merged),
-        "enriched_count": enriched_n, "full_synced_at": now.isoformat(), "sampler": True,
-    }
-    await snapshot_repository.upsert_snapshot(
-        provider="bilibili", key=snap_key, payload=payload, fetched_at=now, updated_at=now,
-    )
-    await _record_bili_video_metrics(videos, now)
-
-
-async def sample_all_bili_once() -> int:
-    """对所有 B站 连接各采样一次（供后台小时级任务调用）。返回成功账号数。"""
-    rows = [r for r in await connection_repository.list_all() if r.provider == "bilibili"]
-    ok = 0
-    for r in rows:
-        try:
-            await _sample_one_bili(r)
-            ok += 1
-        except Exception as e:  # noqa: BLE001
-            logger.warning(
-                "B站 后台采样失败 conn=%s: %s", r.nickname or r.data_id, e,
-                layer="PLATFORM", component="BiliSampler",
-            )
-    if rows:
-        logger.info(
-            "B站 后台采样完成 %d/%d 账号(快照+时序已更新)", ok, len(rows),
-            layer="PLATFORM", component="BiliSampler",
-        )
-    return ok
-
-
 
 
 @router.get(
@@ -321,8 +239,8 @@ async def get_bilibili_data(
         payload["meta"].update(
             {
                 "cache": "hit",
-                "fetched_at": snap.fetched_at.isoformat(),
-                "updated_at": snap.updated_at.isoformat(),
+                "fetched_at": iso_utc(snap.fetched_at),
+                "updated_at": iso_utc(snap.updated_at),
             }
         )
         return payload
@@ -370,11 +288,11 @@ async def get_bilibili_data(
     merged_videos = _merge_videos_by_bvid(prev_videos, videos)
     if full_videos:
         merged_videos = _merge_videos_by_bvid(merged_videos, full_videos)
-    full_synced_at = now.isoformat() if full_videos else last_full
+    full_synced_at = iso_utc(now) if full_videos else last_full
 
     payload = _build_bilibili_dashboard_payload(channel=channel, videos=merged_videos)
     payload["meta"] = {
-        "cache": "miss", "fetched_at": now.isoformat(), "forced": bool(force),
+        "cache": "miss", "fetched_at": iso_utc(now), "forced": bool(force),
         "connection_id": row.data_id,
         "fetched_count": len(videos), "accumulated_count": len(merged_videos),
         "full_synced_at": full_synced_at,

@@ -36,6 +36,11 @@ class JobRecord(BaseModel):
     progress_message: str = ""
     created_at: str | None = None
     updated_at: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    video_duration_sec: float | None = Field(
+        default=None, description="成片时长(秒);仅 GET /jobs/{job_id} 可解析 pipeline_summary 时返回"
+    )
     publish_data: dict[str, Any] | None = Field(
         default=None,
         description="仅 GET /jobs/{job_id} 在可解析 pipeline_summary 时可能包含，用于发布重试等",
