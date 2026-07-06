@@ -14,8 +14,12 @@ from src.web.routes import (
     connections_router,
     jobs_router,
     monitor_router,
+    digest_router,
+    logs_router,
     platforms_router,
     publish_proxy_router,
+    scheduler_router,
+    sysconfig_router,
     system_router,
     youtube_oauth_router,
 )
@@ -52,5 +56,9 @@ def build_app() -> FastAPI:
     app.include_router(monitor_router)
     app.include_router(platforms_router)
     app.include_router(publish_proxy_router)
+    app.include_router(scheduler_router)
+    app.include_router(digest_router)
+    app.include_router(logs_router)
+    app.include_router(sysconfig_router)
 
     return app
