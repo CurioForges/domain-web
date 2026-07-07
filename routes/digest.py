@@ -111,6 +111,15 @@ async def pin_pool_item(url_hash: str, pinned: bool = True) -> dict[str, Any]:
     return {"url_hash": url_hash, "pinned": pinned}
 
 
+@router.get("/sources", summary="数据源诊断(逐源真实小抓取:热榜/RSS/SearXNG 可用性+延迟)")
+async def diagnose_sources() -> dict[str, Any]:
+    def _run() -> list[dict[str, Any]]:
+        from src.engines.news_collect_engine import NewsCollectEngine
+        return NewsCollectEngine.diagnose()   # staticmethod 组合,无需实例/load
+    items = await run_in_threadpool(_run)
+    return {"items": items, "ok": sum(1 for x in items if x["ok"]), "total": len(items)}
+
+
 @router.post("/collect", summary="立即采集刷新资讯池(较慢,约 2–3 分钟)")
 async def collect() -> dict[str, Any]:
     def _run() -> dict[str, Any]:
