@@ -187,12 +187,12 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
     scheduler_max_results = max(1, min(50, scheduler_max_results))
     force_poll_on_startup = bool(monitor_cfg.get("force_poll_on_startup", False))
 
-    # 新闻日报自动排产:每 interval(默认 24h)激活一次 → LoadScheduler 排产拿空闲启动时刻 → 到点入队出刊
+    # 新闻日报自动排产(流程契约见 task_allocations 表):
+    # 触发=服务启动 + 跨自然日,各检查一次 → 当日有分配则计时到点启动;无分配则请求引擎排产;
+    # 任务实际启动时删除分配记录(消费);启动时刻已过期的残留分配清理(错过即弃)。
     nd_cfg = cfg.get("news_digest") or {}
     digest_auto = bool(nd_cfg.get("auto_schedule", True))
-    digest_interval = max(3600, int(nd_cfg.get("scheduler_interval_sec", 86400) or 86400))
     digest_est_min = float(nd_cfg.get("est_duration_min", 20) or 20)
-    _digest_fire_tasks: set[asyncio.Task[None]] = set()
 
     async def _monitor_scheduler_loop() -> None:
         logger.info(
@@ -232,63 +232,102 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
                 )
             await asyncio.sleep(scheduler_tick_sec)
 
-    async def _fire_digest(delay: float) -> None:
-        """排产敲定后延迟到空闲启动时刻,再走标准建任务流程出刊(当天已出则跳过,防重启重复)。"""
-        try:
-            if delay > 0:
-                await asyncio.sleep(delay)
-            from datetime import date
-
-            from src.datastore import job_repository
-            from src.pipeline import get_manager
-            today = date.today().isoformat()   # 服务器本地(北京)日期
-            vu = f"digest://{today}"
-            existing = await job_repository.get_job_by_video_url(video_url=vu)
-            if existing is not None and str(existing.get("status")) not in ("failed", "cancelled"):
-                logger.info("今日日报已存在 job=%s status=%s,跳过", str(existing["job_id"])[:8],
-                            existing.get("status"), layer="PIPELINE", component="DigestScheduler")
-                return
-            # 自动出刊的发布目标:读持久设置(前端「发布目标设置」写的);留空则仅出片
-            from src.web.routes.digest import get_publish_targets
-            targets = await get_publish_targets()
-            pp = {"publish_to_platform": True, "publish_targets": targets} if targets else None
-            mgr = get_manager()
-            created = await mgr.create_job(video_url=vu, target_lang="zh",
-                                           task_type="news_digest", priority=5, pipeline_params=pp)
-            await mgr.start_pipeline(created["job_id"])
-            logger.info("日报已按排产入队 job_id=%s date=%s", created["job_id"], today,
-                        layer="PIPELINE", component="DigestScheduler")
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            logger.error("日报排产出刊失败 err=%s", exc, layer="PIPELINE", component="DigestScheduler")
-
     async def _digest_scheduler_loop() -> None:
+        """分配生命周期闭环(见 task_allocations):
+        循环每轮 = ①清过期残留 → ②取当日(或已排的未来)分配,无则问引擎排产 →
+        ③计时至启动时刻 → ④建任务入队(当日已出刊则跳过)→ ⑤删除分配(消费)→ 睡到下一自然日。
+        服务启动即进入第一轮(=启动时检查);跨自然日由末尾的睡眠自然触发。"""
+        import calendar
+        from datetime import date, datetime, time as dtime, timedelta
+
         from fastapi.concurrency import run_in_threadpool
 
-        from src.engines.load_scheduler_engine import LoadSchedulerEngine
+        from src.datastore import allocation_repository, job_repository
+        from src.pipeline import get_manager
 
         def _infer_slot() -> dict:   # 需 with 上下文(BaseModel);内部 asyncio.run 须在线程池跑
+            from src.engines.load_scheduler_engine import LoadSchedulerEngine
             with LoadSchedulerEngine() as sch:
                 return sch.infer("news_digest", digest_est_min)
 
-        logger.info("新闻日报自动排产已启动 interval=%ss est≈%smin", digest_interval, digest_est_min,
+        def _epoch(d: datetime) -> float:   # 库存 naive UTC → epoch
+            return calendar.timegm(d.timetuple()) + d.microsecond / 1e6
+
+        async def _sleep_to_next_day() -> None:
+            nxt = datetime.combine(date.today() + timedelta(days=1), dtime(0, 5))
+            await asyncio.sleep(max(60.0, (nxt - datetime.now()).total_seconds()))
+
+        logger.info("新闻日报自动排产已启动(触发=服务启动+跨自然日,分配持久于 task_allocations)",
                     layer="PIPELINE", component="DigestScheduler")
         while True:
             try:
-                slot = await run_in_threadpool(_infer_slot)
-                delay = max(0.0, float(slot["start_ts"]) - time.time())
-                logger.info("日报排产 → 启动 %s(预测占用%.0f%%,约%.0fmin 后)", slot["start_time"],
-                            float(slot["window_occupancy"]) * 100, delay / 60,
-                            layer="PIPELINE", component="DigestScheduler")
-                t = asyncio.create_task(_fire_digest(delay), name="digest_fire")
-                _digest_fire_tasks.add(t)
-                t.add_done_callback(_digest_fire_tasks.discard)
+                today = date.today()
+                # ① 清理启动时刻已过昨日的残留分配(停机错过,错过即弃)
+                midnight_utc = datetime.utcfromtimestamp(
+                    datetime.combine(today, dtime.min).timestamp())
+                purged = await allocation_repository.purge_started_before(
+                    midnight_utc, task_type="news_digest")
+                if purged:
+                    logger.info("清理过期日报分配 %d 条(停机错过)", purged,
+                                layer="PIPELINE", component="DigestScheduler")
+
+                # ② 取待执行分配;没有则先看当日是否已出刊,再请引擎排产
+                pend = await allocation_repository.list_pending("news_digest")
+                if pend:
+                    alloc_id = int(pend[0]["id"])
+                    start_ts = _epoch(pend[0]["start_at"])
+                    logger.info("发现待执行日报分配 #%d → 启动 %s(重启接续计时)", alloc_id,
+                                pend[0]["start_at"].strftime("%Y-%m-%d %H:%M:%SZ"),
+                                layer="PIPELINE", component="DigestScheduler")
+                else:
+                    vu = f"digest://{today.isoformat()}"
+                    existing = await job_repository.get_job_by_video_url(video_url=vu)
+                    if existing is not None and str(existing.get("status")) not in ("failed", "cancelled"):
+                        logger.info("今日日报已出刊 job=%s,睡到明日", str(existing["job_id"])[:8],
+                                    layer="PIPELINE", component="DigestScheduler")
+                        await _sleep_to_next_day()
+                        continue
+                    slot = await run_in_threadpool(_infer_slot)   # 引擎排产并写入分配表
+                    alloc_id = int(slot["allocation_id"])
+                    start_ts = float(slot["start_ts"])
+                    logger.info("日报排产 → 分配#%d 启动 %s(预测占用%.0f%%)", alloc_id,
+                                slot["start_time"], float(slot["window_occupancy"]) * 100,
+                                layer="PIPELINE", component="DigestScheduler")
+
+                # ③ 计时至启动时刻(重启后由 ② 的持久分配接续)
+                delay = max(0.0, start_ts - time.time())
+                if delay > 0:
+                    await asyncio.sleep(delay)
+
+                # ④ 到点启动:标准建任务流程(当日已出刊则跳过建任务)
+                fire_day = date.today().isoformat()   # 以到点当天为准(分配可能排到次日)
+                vu = f"digest://{fire_day}"
+                existing = await job_repository.get_job_by_video_url(video_url=vu)
+                if existing is not None and str(existing.get("status")) not in ("failed", "cancelled"):
+                    logger.info("今日日报已存在 job=%s,跳过建任务", str(existing["job_id"])[:8],
+                                layer="PIPELINE", component="DigestScheduler")
+                else:
+                    from src.web.routes.digest import get_publish_targets
+                    targets = await get_publish_targets()
+                    pp = {"publish_to_platform": True, "publish_targets": targets} if targets else None
+                    mgr = get_manager()
+                    created = await mgr.create_job(video_url=vu, target_lang="zh",
+                                                   task_type="news_digest", priority=5,
+                                                   pipeline_params=pp)
+                    await mgr.start_pipeline(created["job_id"])
+                    logger.info("日报已按排产入队 job_id=%s date=%s", created["job_id"], fire_day,
+                                layer="PIPELINE", component="DigestScheduler")
+
+                # ⑤ 任务实际启动 → 删除分配记录(消费)
+                await allocation_repository.delete(alloc_id)
+
+                await _sleep_to_next_day()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                logger.error("日报排产异常 err=%s", exc, layer="PIPELINE", component="DigestScheduler")
-            await asyncio.sleep(digest_interval)
+                logger.error("日报排产循环异常 err=%s(5 分钟后重试)", exc,
+                             layer="PIPELINE", component="DigestScheduler")
+                await asyncio.sleep(300)
 
     # 端口注册表:主服务入口固定(登记真实端口);子服务端口由调度器动态分配。
     # 必须在 start_subservices 前登记 main —— 前端 dev 启动时要注入主服务地址。
@@ -349,16 +388,13 @@ async def lifespan(_app: "FastAPI") -> AsyncGenerator[None, None]:
         monitor_task.cancel()
         if digest_task is not None:
             digest_task.cancel()
-        for _ft in list(_digest_fire_tasks):
-            _ft.cancel()
         from src.pipeline import get_manager as _get_pipeline_manager
         _pipeline_mgr = _get_pipeline_manager()
         if _pipeline_mgr._worker is not None and not _pipeline_mgr._worker.done():
             _pipeline_mgr._worker.cancel()
 
         # 2. 等待各任务退出
-        for _t in [monitor_task, digest_task,
-                   *list(_digest_fire_tasks), _pipeline_mgr._worker]:
+        for _t in [monitor_task, digest_task, _pipeline_mgr._worker]:
             if _t is None:
                 continue
             try:
