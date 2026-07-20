@@ -1,5 +1,1 @@
-"""HTTP 交互层（原 interaction，目录与实现已替换）。"""
-
-from src.web.factory import build_app
-
-__all__ = ["build_app"]
+"""web 域 —— 总线挂载点。真实模块稳定后以树状结构挂载于此。"""
