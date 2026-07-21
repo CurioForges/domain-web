@@ -27,6 +27,7 @@ import asyncio
 import re
 import json
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -45,6 +46,17 @@ from ...platform_adapters.youtube.oauth import (
     exchange_youtube_code,
     youtube_oauth_settings,
 )
+
+
+@lru_cache(maxsize=1)
+def _app_version() -> str:
+    """项目版本 —— 读 pyproject.toml [project].version(进程内缓存;随发布重启刷新)。"""
+    import tomllib
+    try:
+        with open("pyproject.toml", "rb") as fh:
+            return str(tomllib.load(fh).get("project", {}).get("version", "") or "")
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def build_web_app(bus: Bus, store: StorageHub, web_win: Window) -> FastAPI:
@@ -162,6 +174,7 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window) -> FastAPI:
         # 可手动创建的任务类型 + 表单规格(管线自声明,前端纯渲染;注册表=白名单公开件)
         from ...scheduler import registry
         snap["task_types"] = registry.create_specs()
+        snap["version"] = _app_version()      # 项目版本(前端侧栏显示)
         return JSONResponse(snap)
 
     @app.get("/api/stream")
