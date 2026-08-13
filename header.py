@@ -152,6 +152,34 @@ class EngineCheckRequested(Message):
     force: bool = False
 
 
+class KbTermAddRequested(Message):
+    """新增知识库术语(人工 curated,status=active)。domain=领域 slug;aliases=变体拼写。"""
+
+    domain: str
+    term: str
+    translation: str
+    aliases: list = []
+
+
+class KbTermEditRequested(Message):
+    """编辑知识库术语(按行 id 补丁:domain/term/translation/aliases/status)。白名单外字段忽略。"""
+
+    row_id: int
+    values: dict
+
+
+class KbTermRemoveRequested(Message):
+    """删除知识库术语(按行 id)。"""
+
+    row_id: int
+
+
+class KbCandidatesClearRequested(Message):
+    """一键清理候选词(status=pending 的术语);domain 可选(空=全部域)。确认词(active)不动。"""
+
+    domain: str = ""
+
+
 class SettingsEditRequested(Message):
     """运行时设置编辑(通用):目标域 + 字段补丁。
 
@@ -183,6 +211,10 @@ PUBLISHES = {
     "web/engine/login_requested": EngineLoginRequested,
     "web/engine/account_delete_requested": EngineAccountDeleteRequested,
     "web/engine/check_requested": EngineCheckRequested,
+    "web/kb/term_add_requested": KbTermAddRequested,
+    "web/kb/term_edit_requested": KbTermEditRequested,
+    "web/kb/term_remove_requested": KbTermRemoveRequested,
+    "web/kb/candidates_clear_requested": KbCandidatesClearRequested,
     "web/settings/edit_requested": SettingsEditRequested,
 }
 
