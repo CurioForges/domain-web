@@ -73,6 +73,7 @@ class MonitorChannelAddRequested(Message):
     poll_interval: int = 3600
     max_duration: str = ""       # 空="all"(不限时长);否则分钟数字符串
     task_type: str = "video_translate"   # 频道绑定:自动建什么任务
+    domain: str = ""             # 频道绑定的领域 slug(S04 术语层按域;空=通用池)
 
 
 class MonitorChannelEditRequested(Message):
@@ -153,16 +154,17 @@ class EngineCheckRequested(Message):
 
 
 class KbTermAddRequested(Message):
-    """新增知识库术语(人工 curated,status=active)。domain=领域 slug;aliases=变体拼写。"""
+    """新增知识库术语(人工 curated,status=active)。domains=领域 slug 列表(空=通用池);
+    aliases=变体拼写。按 (term,译名) 聚合:已存在则并 domains/aliases、不新建。"""
 
-    domain: str
     term: str
     translation: str
+    domains: list = []
     aliases: list = []
 
 
 class KbTermEditRequested(Message):
-    """编辑知识库术语(按行 id 补丁:domain/term/translation/aliases/status)。白名单外字段忽略。"""
+    """编辑知识库术语(按行 id 补丁:domains/term/translation/aliases/status)。白名单外字段忽略。"""
 
     row_id: int
     values: dict
@@ -175,7 +177,8 @@ class KbTermRemoveRequested(Message):
 
 
 class KbCandidatesClearRequested(Message):
-    """一键清理候选词(status=pending 的术语);domain 可选(空=全部域)。确认词(active)不动。"""
+    """一键清理候选词(status=pending 的术语);domain 可选(空=全部;非空=domains 含该 slug 的)。
+    确认词(active)不动。"""
 
     domain: str = ""
 
