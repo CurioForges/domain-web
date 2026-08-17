@@ -95,7 +95,8 @@ class ChannelTargetsEditRequested(Message):
     整表置换该频道的目标集合,空列表=解绑。发布时现读现解析,禁静默回退。"""
 
     channel_id: str
-    connection_ids: list[str] = []   # platform_adapters_connections 行 id
+    # 每项 = 一条 (频道×账号) 边 {connection_id, visibility, declaration}(per-edge 发布设置)
+    targets: list[dict] = []
 
 
 class MonitorPollRequested(Message):
