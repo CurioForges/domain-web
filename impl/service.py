@@ -63,6 +63,17 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window) -> FastAPI:
     """组装点调用:把总线/存储/本域窗口注入,返回可挂载的 FastAPI 应用。"""
     clients: set[asyncio.Queue] = set()
 
+    # 域类型标注(拓扑视图用):运行期不变,启动时算一次。remote=config 声明的外部实现,
+    # process/local=build.py KIND。远程域可能无 src header(纯外部)→ 也补进映射。
+    from ...composition import domain_kind
+    from ...config import load as _load_cfg
+    from ...core.registry import discover_headers as _disc_headers
+    _remote_domains = set(_load_cfg().gateway.remote_domains)
+    _domain_kinds = {d: ("remote" if d in _remote_domains else domain_kind(d))
+                     for d in _disc_headers()}
+    for _d in _remote_domains:
+        _domain_kinds.setdefault(_d, "remote")
+
     @asynccontextmanager
     async def _lifespan(_app):
         # 日志订阅流 → SSE 扇出(实时日志页的粮;uvicorn 驱动生命周期)
@@ -167,6 +178,8 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window) -> FastAPI:
     @app.get("/api/snapshot")
     async def snapshot() -> JSONResponse:
         snap = bus.snapshot()
+        for _d, _info in snap.get("domains", {}).items():   # 标注域类型 local/process/remote
+            _info["kind"] = _domain_kinds.get(_d, "local")
         snap["store"] = await store.snapshot()
         if bus.journal is not None:
             snap["dead_letters"] = await bus.journal.dead_letters(limit=20)
