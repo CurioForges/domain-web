@@ -36,6 +36,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
 
 from ... import logger
 from ...core import Bus, BusError, Window
+from ...core.contracts import SECRET_PLACEHOLDER
 from ...core.storage import StorageHub, StoreError
 from ...platform_adapters import youtube_token
 
@@ -370,6 +371,14 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window) -> FastAPI:
                                     order_by=order_by, limit=limit)
         except StoreError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
+        secret = store.secret_fields(table)   # 密钥脱敏:secret 字段明文绝不出服务端
+        if secret:
+            for r in rows:
+                data = r.get("data")
+                if isinstance(data, dict):
+                    for f in secret:
+                        if f in data:
+                            data[f] = SECRET_PLACEHOLDER if data[f] else ""
         return JSONResponse({"rows": rows, "count": len(rows)})
 
     # service.py 住 web/impl/,前端在 web/frontend/ —— 上溯两级到域根再进 frontend
