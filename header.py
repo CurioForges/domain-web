@@ -74,6 +74,7 @@ class MonitorChannelAddRequested(Message):
     max_duration: str = ""       # 空="all"(不限时长);否则分钟数字符串
     task_type: str = "video_translate"   # 频道绑定:自动建什么任务
     domain: str = ""             # 频道绑定的领域 slug(S04 术语层按域;空=通用池)
+    target_lang: str = ""        # 频道绑定的配音目标语言(空=回落全局 auto_job_target_lang)
 
 
 class MonitorChannelEditRequested(Message):
