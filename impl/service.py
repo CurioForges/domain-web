@@ -34,10 +34,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                RedirectResponse, StreamingResponse)
 
-from ... import logger
-from ...core import Bus, BusError, Window
-from ...core.contracts import SECRET_PLACEHOLDER
-from ...core.storage import StorageHub, StoreError
+from atelier_core.core import logger
+from atelier_core.core import Bus, BusError, Window
+from atelier_core.core.contracts import SECRET_PLACEHOLDER
+from atelier_core.core.storage import StorageHub, StoreError
 from ...platform_adapters import youtube_token
 
 _SSE_CLOSE = object()    # SSE 停机哨兵(身份比较,不会与任何业务记录撞车)
@@ -60,15 +60,15 @@ def _app_version() -> str:
         return ""
 
 
-def build_web_app(bus: Bus, store: StorageHub, web_win: Window) -> FastAPI:
+def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | None = None) -> FastAPI:
     """组装点调用:把总线/存储/本域窗口注入,返回可挂载的 FastAPI 应用。"""
     clients: set[asyncio.Queue] = set()
 
     # 域类型标注(拓扑视图用):运行期不变,启动时算一次。remote=config 声明的外部实现,
     # process/local=build.py KIND。远程域可能无 src header(纯外部)→ 也补进映射。
-    from ...composition import domain_kind
-    from ...config import load as _load_cfg
-    from ...core.registry import discover_headers as _disc_headers
+    from atelier_core.boot.composition import domain_kind
+    from atelier_core.core.config import load as _load_cfg
+    from atelier_core.core.registry import discover_headers as _disc_headers
     _remote_domains = set(_load_cfg().gateway.remote_domains)
     _domain_kinds = {d: ("remote" if d in _remote_domains else domain_kind(d))
                      for d in _disc_headers()}
@@ -381,8 +381,9 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window) -> FastAPI:
                             data[f] = SECRET_PLACEHOLDER if data[f] else ""
         return JSONResponse({"rows": rows, "count": len(rows)})
 
-    # service.py 住 web/impl/,前端在 web/frontend/ —— 上溯两级到域根再进 frontend
-    dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+    # 前端 dist 路径:变体经 [web] dist_dir 指定(前端各变体 in-repo);
+    # 留空则回落域内 frontend/dist(单仓/全功能前端场景)
+    dist = Path(dist_dir) if dist_dir else Path(__file__).resolve().parent.parent / "frontend" / "dist"
     if (dist / "index.html").exists():
         dist_root = dist.resolve()
 
