@@ -132,27 +132,37 @@ class MonitorDigestSourceRemoveRequested(Message):
     source_id: int
 
 
-class EngineLoginRequested(Message):
-    """发布引擎添加/重登账号:引擎宿主机弹出浏览器等扫码。
+class PublishersLoginRequested(Message):
+    """publishers 域添加/重登账号:进程域子进程弹出浏览器等扫码,截图经 live/frame SSE 显示。
 
     account_key 传值 = 重登已有账号(就地复用 profile,保会话历史防降权);
-    空 = 新增账号开全新 profile(旧引擎 /api/accounts/login 语义)。"""
+    空 = 新增账号开全新 profile。platform 空 + account_key 有值时由账号行推断平台。"""
 
-    platform: str                # douyin / kuaishou / xiaohongshu / shipinhao / bilibili
+    platform: str = ""           # douyin / kuaishou / xiaohongshu / shipinhao / bilibili
     account_key: str = ""
 
 
-class EngineAccountDeleteRequested(Message):
-    """删除引擎账号:移除登录态 profile 与状态记录;
-    引擎随后重播账号快照,connections 台账经 platform_adapters 自动剪枝。"""
+class PublishersAccountDeleteRequested(Message):
+    """删除 publishers 账号:删 publishers_accounts/_account_status 行 + profile 目录;
+    发 publishers/account/changed(removed),前端直读表刷新。"""
 
-    key: str                     # account_key,如 "douyin:53150199715"
+    account_key: str             # 如 "douyin:53150199715"
 
 
-class EngineCheckRequested(Message):
-    """请引擎立即重播账号快照(前端手动刷新);force 预留全量真检。"""
+class PublishersCheckRequested(Message):
+    """手动重检某账号登录态(force whoami);account_key 空=全部到期账号。"""
 
+    account_key: str = ""
     force: bool = False
+
+
+class PublishersInputRequested(Message):
+    """登录交互反向输入(离散意图):把前端在 live 帧上的操作喂给子进程 live_page。
+    action=click|type|key|drag|scroll;data 承载该意图参数(坐标/文本/键位等)。"""
+
+    task_id: str
+    action: str
+    data: dict = {}
 
 
 class KbTermAddRequested(Message):
@@ -213,9 +223,10 @@ PUBLISHES = {
     "web/monitor/digest_source_add_requested": MonitorDigestSourceAddRequested,
     "web/monitor/digest_source_edit_requested": MonitorDigestSourceEditRequested,
     "web/monitor/digest_source_remove_requested": MonitorDigestSourceRemoveRequested,
-    "web/engine/login_requested": EngineLoginRequested,
-    "web/engine/account_delete_requested": EngineAccountDeleteRequested,
-    "web/engine/check_requested": EngineCheckRequested,
+    "web/publishers/login_requested": PublishersLoginRequested,
+    "web/publishers/account_delete_requested": PublishersAccountDeleteRequested,
+    "web/publishers/check_requested": PublishersCheckRequested,
+    "web/publishers/input_requested": PublishersInputRequested,
     "web/kb/term_add_requested": KbTermAddRequested,
     "web/kb/term_edit_requested": KbTermEditRequested,
     "web/kb/term_remove_requested": KbTermRemoveRequested,

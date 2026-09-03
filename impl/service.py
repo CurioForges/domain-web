@@ -70,10 +70,16 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
     from atelier_core.core.config import load as _load_cfg
     from atelier_core.core.registry import discover_headers as _disc_headers
     _remote_domains = set(_load_cfg().gateway.remote_domains)
+    _headers = _disc_headers()
     _domain_kinds = {d: ("remote" if d in _remote_domains else domain_kind(d))
-                     for d in _disc_headers()}
+                     for d in _headers}
     for _d in _remote_domains:
         _domain_kinds.setdefault(_d, "remote")
+    # 通用产物文件面白名单:域 header 声明 ARTIFACTS=(子目录,...) 才暴露其运行期文件。
+    # 子目录白名单是安全闸——只放该域自认可公开的产物(如 publishers 只暴露 runtime 登录帧,
+    # 绝不含 profiles 会话凭证)。约定域数据目录 data/<domain>。
+    _artifact_dirs = {d: {s for s in (getattr(hd, "ARTIFACTS", ()) or ())}
+                      for d, hd in _headers.items() if getattr(hd, "ARTIFACTS", None)}
 
     @asynccontextmanager
     async def _lifespan(_app):
@@ -310,6 +316,25 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
             "subtitle_tracks": subs,
             "has_orig_video": bool(str(outputs.get("orig_video") or "").strip()),
         })
+
+    # ── 通用产物文件面(读:域声明 ARTIFACTS 白名单 + 前缀校验防逃逸)──────────────
+    # 任何域可经 header 的 ARTIFACTS 声明暴露其运行期产物文件(如 publishers 登录 live 帧);
+    # web 不识业务、按声明伏服。子目录白名单杜绝越权读敏感目录;双前缀校验防路径逃逸。
+    _data_root = Path("data").resolve()
+
+    @app.get("/api/artifact/{domain}/{relpath:path}")
+    async def domain_artifact(domain: str, relpath: str):
+        allow = _artifact_dirs.get(domain)
+        if not allow:
+            return JSONResponse({"error": "该域未声明产物面"}, status_code=404)
+        base = (_data_root / domain).resolve()
+        p = (base / relpath).resolve()
+        # resolve 后必须仍落在某个声明子目录内 —— 对 resolve 结果判定,杜绝
+        # `runtime/../profiles/…` 这类首段合规但 `..` 逃进敏感目录的绕过。
+        if not any(str(p).startswith(str((base / sub).resolve()) + "/") for sub in allow) \
+                or not p.is_file():
+            return JSONResponse({"error": "无此产物"}, status_code=404)
+        return FileResponse(p, headers={"Cache-Control": "no-store"})
 
     # ── 通用查询端点(读:声明列白名单过滤)────────────────────────────────────
 
