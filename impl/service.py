@@ -192,8 +192,11 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
             snap["dead_letters"] = await bus.journal.dead_letters(limit=20)
         snap["journal"] = (await bus.journal.counts()) if bus.journal else None
         # 可手动创建的任务类型 + 表单规格(管线自声明,前端纯渲染;注册表=白名单公开件)
-        from ...scheduler import registry
-        snap["task_types"] = registry.create_specs()
+        try:
+            from ...scheduler import registry
+            snap["task_types"] = registry.create_specs()
+        except ModuleNotFoundError:
+            snap["task_types"] = {}   # 变体未挂 scheduler(如监控隔离测试变体)→ 无可建任务类型
         snap["version"] = _app_version()      # 项目版本(前端侧栏显示)
         # 前端排除页(域在但该变体不显):前端按域/管线能力自动显隐,此表再强制隐藏。
         # getattr 兜底:旧内核 WebCfg 无 hide_pages 字段时=不排除(全显),不崩。
