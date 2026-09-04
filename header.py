@@ -75,6 +75,8 @@ class MonitorChannelAddRequested(Message):
     task_type: str = "video_translate"   # 频道绑定:自动建什么任务
     domain: str = ""             # 频道绑定的领域 slug(S04 术语层按域;空=通用池)
     target_lang: str = ""        # 频道绑定的配音目标语言(空=回落全局 auto_job_target_lang)
+    singing_detect: bool = True  # 频道绑定:自动任务唱检开关(继承进 auto-job)
+    cover_generate: bool = True  # 频道绑定:自动任务封面产出开关(继承进 auto-job)
 
 
 class MonitorChannelEditRequested(Message):
