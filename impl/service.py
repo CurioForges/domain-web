@@ -195,6 +195,9 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
         from ...scheduler import registry
         snap["task_types"] = registry.create_specs()
         snap["version"] = _app_version()      # 项目版本(前端侧栏显示)
+        # 前端排除页(域在但该变体不显):前端按域/管线能力自动显隐,此表再强制隐藏。
+        # getattr 兜底:旧内核 WebCfg 无 hide_pages 字段时=不排除(全显),不崩。
+        snap["hide_pages"] = list(getattr(_load_cfg().web, "hide_pages", ()))
         return JSONResponse(snap)
 
     @app.get("/api/stream")
