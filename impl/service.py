@@ -195,8 +195,10 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
         try:
             from ...scheduler import registry
             snap["task_types"] = registry.create_specs()
-        except ModuleNotFoundError:
-            snap["task_types"] = {}   # 变体未挂 scheduler(如监控隔离测试变体)→ 无可建任务类型
+        except ImportError:
+            # 变体未挂 scheduler(ModuleNotFoundError),或挂的是只声明表的 scheduler 桩
+            # (无 registry 模块 → 普通 ImportError)→ 均无可建任务类型。
+            snap["task_types"] = {}
         snap["version"] = _app_version()      # 项目版本(前端侧栏显示)
         # 前端排除页(域在但该变体不显):前端按域/管线能力自动显隐,此表再强制隐藏。
         # getattr 兜底:旧内核 WebCfg 无 hide_pages 字段时=不排除(全显),不崩。
