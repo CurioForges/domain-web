@@ -38,15 +38,8 @@ from atelier_core.core import logger
 from atelier_core.core import Bus, BusError, Window
 from atelier_core.core.contracts import SECRET_PLACEHOLDER
 from atelier_core.core.storage import StorageHub, StoreError
-from ...platform_adapters import youtube_token
 
 _SSE_CLOSE = object()    # SSE 停机哨兵(身份比较,不会与任何业务记录撞车)
-from ...platform_adapters.oauth_state import create_signed_state, verify_signed_state
-from ...platform_adapters.youtube.oauth import (
-    build_youtube_authorization_url,
-    exchange_youtube_code,
-    youtube_oauth_settings,
-)
 
 
 @lru_cache(maxsize=1)
@@ -109,62 +102,7 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
     bus.add_observer(_fanout)
     store.add_observer(lambda r: _fanout({"_store_op": True, **r}))
 
-    # ── YouTube 数据源 OAuth(旧 routes/youtube_oauth.py 语义移植)──────────────
-
-    def _state_secret() -> str | None:
-        import os
-        return (os.environ.get("APP_OAUTH_STATE_SECRET") or "").strip() or None
-
-    @app.get("/api/auth/youtube/authorize")
-    async def youtube_authorize():
-        sec = _state_secret()
-        if not sec:
-            return JSONResponse({"error": "缺少 APP_OAUTH_STATE_SECRET(写入 .env)"},
-                                status_code=503)
-        st = youtube_oauth_settings()
-        if not st["client_id"] or not st["redirect_uri"]:
-            return JSONResponse({"error": "缺少 YOUTUBE_CLIENT_ID 或 YOUTUBE_REDIRECT_URI"},
-                                status_code=503)
-        url = build_youtube_authorization_url(
-            client_id=st["client_id"], redirect_uri=st["redirect_uri"],
-            scopes=st["scopes"], state=create_signed_state(sec))
-        logger.info("YouTube OAuth → Google", layer="WEB", component="YouTubeOAuth")
-        return RedirectResponse(url, status_code=302)
-
-    @app.get("/api/auth/youtube/callback")
-    async def youtube_callback(code: str | None = None, state: str | None = None,
-                               error: str | None = None):
-        if error:
-            logger.warning("YouTube OAuth error=%s", error,
-                           layer="WEB", component="YouTubeOAuth")
-            return HTMLResponse(
-                f"<html><body><p>授权失败:<code>{error}</code></p></body></html>",
-                status_code=400)
-        if not code or not state:
-            return JSONResponse({"error": "缺少 code 或 state"}, status_code=400)
-        sec = _state_secret()
-        if not sec or not verify_signed_state(sec, state):
-            return JSONResponse({"error": "无效或已过期的 state"}, status_code=400)
-        try:
-            tok = await exchange_youtube_code(code, youtube_oauth_settings())
-        except Exception as e:  # noqa: BLE001
-            logger.error("YouTube token 交换失败 err=%s", e,
-                         layer="WEB", component="YouTubeOAuth")
-            return JSONResponse({"error": f"token 交换失败: {e}"}, status_code=502)
-
-        from datetime import datetime, timedelta, timezone
-        expires_in = int(tok.get("expires_in") or 0)
-        await youtube_token.save(
-            access_token=tok.get("access_token") or "",
-            refresh_token=tok.get("refresh_token"),
-            token_expires_at=(datetime.now(timezone.utc) + timedelta(seconds=expires_in))
-            if expires_in > 0 else None)
-        logger.info("YouTube OAuth 完成", layer="WEB", component="YouTubeOAuth")
-        return HTMLResponse("<html><body><p>YouTube 已授权,可关闭此页。</p></body></html>")
-
-    # (无 status 查询端点:数据源凭据状态由 platform_adapters 镜像进 connections
-    #  台账,前端走通用查询——authorize/callback 是 OAuth 浏览器重定向协议流,
-    #  非数据通道,是仅有的两个真 HTTP 工作)
+    # (YouTube Data API OAuth 路由已退役:监控/下载走 yt-dlp,不依赖 OAuth。)
 
     # ── 内核运维面(与 /api/snapshot 同类:总线自身的管理,非业务数据通道)────
 
