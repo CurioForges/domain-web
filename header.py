@@ -69,6 +69,7 @@ class MonitorChannelAddRequested(Message):
 
     channel_input: str
     channel_name: str = ""
+    collection_name: str = ""    # 发布合集父级覆盖:空=默认取频道名;填=覆盖(监控源设置)
     auto_job: bool = False
     poll_interval: int = 3600
     max_duration: str = ""       # 空="all"(不限时长);否则分钟数字符串

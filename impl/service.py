@@ -63,7 +63,10 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
     from atelier_core.core.config import load as _load_cfg
     from atelier_core.core.registry import discover_headers as _disc_headers
     _remote_domains = set(_load_cfg().gateway.remote_domains)
-    _headers = _disc_headers()
+    # discover_headers 默认 root=内核包(atelier_core,无业务域)→ 须传**变体包根**才扫得到域。
+    # 变体包根 = 本模块顶层包(studio/reel-* 均为 "src";__name__ 如 "src.web.impl.service")。
+    # 修此前 _headers 恒空的潜在 bug(域 kind 全标 local、ARTIFACTS 失效、source_specs 拿不到)。
+    _headers = _disc_headers(root=__name__.split(".")[0])
     _domain_kinds = {d: ("remote" if d in _remote_domains else domain_kind(d))
                      for d in _headers}
     for _d in _remote_domains:
@@ -137,6 +140,12 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
             # 变体未挂 scheduler(ModuleNotFoundError),或挂的是只声明表的 scheduler 桩
             # (无 registry 模块 → 普通 ImportError)→ 均无可建任务类型。
             snap["task_types"] = {}
+        # 监控源表单字段规格:域 header 声明 SOURCE_SPECS(公开件),web 经 discover_headers + getattr
+        # 聚合读——零跨域 import(与 ARTIFACTS 同机制)。登记表单+配置弹窗共用此一份,前端纯渲染。
+        _src_specs: dict = {}
+        for _hd in _headers.values():
+            _src_specs.update(getattr(_hd, "SOURCE_SPECS", {}) or {})
+        snap["source_specs"] = _src_specs
         snap["version"] = _app_version()      # 项目版本(前端侧栏显示)
         # 前端排除页(域在但该变体不显):前端按域/管线能力自动显隐,此表再强制隐藏。
         # getattr 兜底:旧内核 WebCfg 无 hide_pages 字段时=不排除(全显),不崩。
