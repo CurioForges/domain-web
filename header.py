@@ -168,6 +168,13 @@ class PublishersInputRequested(Message):
     data: dict = {}
 
 
+class PublishersPublishCancelRequested(Message):
+    """手动终止进行中的发布任务:取消子进程里该 task 的执行协程(关浏览器/断上传),
+    判 cancelled 并回流 finished(ok=False)。给前端「发布任务」进行中项一个终止按钮。"""
+
+    task_id: str
+
+
 class KbTermAddRequested(Message):
     """新增知识库术语(人工 curated,status=active)。domains=领域 slug 列表(空=通用池);
     aliases=变体拼写。按 (term,译名) 聚合:已存在则并 domains/aliases、不新建。"""
@@ -230,6 +237,7 @@ PUBLISHES = {
     "web/publishers/account_delete_requested": PublishersAccountDeleteRequested,
     "web/publishers/check_requested": PublishersCheckRequested,
     "web/publishers/input_requested": PublishersInputRequested,
+    "web/publishers/publish_cancel_requested": PublishersPublishCancelRequested,
     "web/kb/term_add_requested": KbTermAddRequested,
     "web/kb/term_edit_requested": KbTermEditRequested,
     "web/kb/term_remove_requested": KbTermRemoveRequested,
