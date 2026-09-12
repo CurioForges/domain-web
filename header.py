@@ -183,10 +183,11 @@ class KbTermAddRequested(Message):
     translation: str
     domains: list = []
     aliases: list = []
+    gloss: str = ""                      # 可选:一句话"这是什么"(喂翻译当理解上下文,尤其专名)
 
 
 class KbTermEditRequested(Message):
-    """编辑知识库术语(按行 id 补丁:domains/term/translation/aliases/status)。白名单外字段忽略。"""
+    """编辑知识库术语(按行 id 补丁:domains/term/translation/aliases/status/gloss)。白名单外字段忽略。"""
 
     row_id: int
     values: dict
