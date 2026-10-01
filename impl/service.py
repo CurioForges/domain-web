@@ -15,6 +15,8 @@
                                                ratio 白名单四比例,不裸挂 data/jobs)
   GET  /api/jobs/{job_id}/result               任务产出结果 JSON(结果弹窗:标题/简介/
                                                标签/章节/时长/封面比例清单;不回盘上路径)
+  GET  /api/jobs/{job_id}/video                成片只读文件面(结果弹窗视频预览;只放行
+                                               final/final.mp4 一个文件,Range 分段供拖动)
   (路径与旧系统一致——回调地址注册的是"域名+路径",切流后域名指向新系统即生效,
    Google 控制台零改动;协议逻辑全在 platform_adapters 协议件,此处只是 HTTP 壳)
 前端数据/操作一律四形状:命令/查询/SSE/快照——凭据状态等"业务查询"不开专用端点,
@@ -208,9 +210,10 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
             return JSONResponse({"error": str(exc)}, status_code=403)
         return JSONResponse({"msg_id": msg_id})
 
-    # ── 产物封面 + 结果(只读文件面,窄口)─────────────────────────────────────
-    # 前端任务列表缩略图 + 结果弹窗用。刻意不裸挂整个 data/jobs(内含成片/字幕等
-    # 大文件,无必要暴露);job_id 白名单字符 + resolve 前缀校验双保险防路径逃逸。
+    # ── 产物封面 + 成片 + 结果(只读文件面,窄口)───────────────────────────────
+    # 前端任务列表缩略图 + 结果弹窗用。刻意不裸挂整个 data/jobs(内含中间产物/字幕等,
+    # 无必要暴露):只放行白名单文件(四比例封面 + 成片);job_id 白名单字符 + resolve
+    # 前缀校验双保险防路径逃逸。
 
     jobs_root = Path("data/jobs").resolve()
     # 封面比例 → 盘上文件名(白名单:只这四个,杜绝任意文件读取)
@@ -233,6 +236,17 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
         if not p.exists():
             return JSONResponse({"error": "无封面"}, status_code=404)
         return FileResponse(p, media_type="image/jpeg")
+
+    @app.get("/api/jobs/{job_id}/video")
+    async def job_video(job_id: str):
+        """成片预览:只放行 final/final.mp4。FileResponse 原生支持 HTTP Range(206),浏览器 <video> 可拖动。"""
+        d = _job_dir(job_id)
+        if d is None:
+            return JSONResponse({"error": "非法 job_id"}, status_code=400)
+        p = d / "final" / "final.mp4"
+        if not p.is_file():
+            return JSONResponse({"error": "无成片"}, status_code=404)
+        return FileResponse(p, media_type="video/mp4")
 
     @app.get("/api/jobs/{job_id}/result")
     async def job_result(job_id: str):
@@ -268,6 +282,7 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
             "source_title": outputs.get("youtube_title") or "",
             "source_channel": outputs.get("youtube_channel") or "",
             "cover_ratios": covers,
+            "has_video": (d / "final" / "final.mp4").is_file(),
             "subtitle_tracks": subs,
             "has_orig_video": bool(str(outputs.get("orig_video") or "").strip()),
         })
