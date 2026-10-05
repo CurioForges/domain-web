@@ -17,6 +17,8 @@
                                                标签/章节/时长/封面比例清单;不回盘上路径)
   GET  /api/jobs/{job_id}/video                成片只读文件面(结果弹窗视频预览;只放行
                                                final/final.mp4 一个文件,Range 分段供拖动)
+  GET  /api/jobs/{job_id}/file/{name}          结果弹窗同步播放器的小文件(只放行 final/ 下白名单:
+                                               energy.json 能量分布 + target.srt/source.srt 成片轴字幕)
   (路径与旧系统一致——回调地址注册的是"域名+路径",切流后域名指向新系统即生效,
    Google 控制台零改动;协议逻辑全在 platform_adapters 协议件,此处只是 HTTP 壳)
 前端数据/操作一律四形状:命令/查询/SSE/快照——凭据状态等"业务查询"不开专用端点,
@@ -248,6 +250,23 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
             return JSONResponse({"error": "无成片"}, status_code=404)
         return FileResponse(p, media_type="video/mp4")
 
+    # 同步播放器(成片 + 能量分布图 + 字幕时间轴)要的小文件:final/ 下白名单,名 → 媒体类型
+    _PLAYER_FILES = {"energy.json": "application/json",
+                     "target.srt": "text/plain; charset=utf-8",      # 译文字幕(成片时间轴)
+                     "source.srt": "text/plain; charset=utf-8"}      # 原文字幕(成片时间轴)
+
+    @app.get("/api/jobs/{job_id}/file/{name}")
+    async def job_file(job_id: str, name: str):
+        """只放行 final/ 下 _PLAYER_FILES 白名单里的文件(不裸挂 data/jobs)。"""
+        d = _job_dir(job_id)
+        media = _PLAYER_FILES.get(name)
+        if d is None or media is None:
+            return JSONResponse({"error": "非法 job_id 或文件名"}, status_code=400)
+        p = d / "final" / name
+        if not p.is_file():
+            return JSONResponse({"error": "无此文件"}, status_code=404)
+        return FileResponse(p, media_type=media)
+
     @app.get("/api/jobs/{job_id}/result")
     async def job_result(job_id: str):
         """任务产出结果(结果弹窗用):从 pipeline_summary.json 取展示字段——
@@ -283,6 +302,7 @@ def build_web_app(bus: Bus, store: StorageHub, web_win: Window, dist_dir: str | 
             "source_channel": outputs.get("youtube_channel") or "",
             "cover_ratios": covers,
             "has_video": (d / "final" / "final.mp4").is_file(),
+            "player_files": [n for n in _PLAYER_FILES if (d / "final" / n).is_file()],   # 同步播放器可用的文件
             "subtitle_tracks": subs,
             "has_orig_video": bool(str(outputs.get("orig_video") or "").strip()),
         })
