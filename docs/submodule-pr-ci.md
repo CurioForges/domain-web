@@ -7,3 +7,5 @@ The variant repository checks the proposed submodule revision with its kernel va
 Only same-repository, non-draft pull requests participate. Fork pull requests are excluded.
 
 For a safe end-to-end acceptance run, use a documentation-only PR; the variant still checks and promotes the exact child revision.
+
+The notifier is installed at `.github/workflows/submodule-pr-notify.yml`.
