@@ -1,0 +1,7 @@
+# Submodule pull request checks
+
+Pull requests targeting `master` in this repository notify the `atelier-studio` variant workflow with this repository, PR number, and exact head commit.
+
+The variant repository checks the proposed submodule revision with its kernel validation. When that check succeeds, the automation merges this pull request and updates the variant's gitlink to the resulting child `master` revision.
+
+Only same-repository, non-draft pull requests participate. Fork pull requests are excluded.
