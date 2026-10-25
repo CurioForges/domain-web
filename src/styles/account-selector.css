@@ -1,0 +1,15 @@
+.account-selector{display:flex;flex-direction:column;gap:8px;min-width:0}
+.account-selector-item{min-width:0;border:1px solid var(--line);border-radius:var(--radius-sm,var(--radius));background:var(--surface)}
+.account-option{display:flex;align-items:center;gap:10px;min-width:0;padding:10px 12px;border:1px solid transparent;border-radius:inherit;cursor:pointer;transition:background-color .15s,border-color .15s}
+.account-option:hover{background:var(--surface-hover)}
+.account-option.is-disabled{cursor:not-allowed;opacity:.55}
+.account-option.is-disabled:hover{background:transparent}
+.account-option.is-selected{border-color:color-mix(in srgb,var(--accent) 48%,var(--line));background:color-mix(in srgb,var(--accent) 7%,var(--surface))}
+.account-option>input{flex:none;margin:0;accent-color:var(--accent)}
+.account-option-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}
+.account-option-copy strong{overflow:hidden;color:var(--ink);font-size:var(--text-small);font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.account-option-copy small{overflow:hidden;color:var(--muted);font-size:11px;text-overflow:ellipsis;white-space:nowrap}
+.account-option-empty{border:1px solid var(--line);border-radius:var(--radius-sm,var(--radius));background:var(--surface-alt)}
+.account-selector-empty,.account-selector-missing{margin:0;padding:5px 2px;color:var(--muted);font-size:var(--text-small);line-height:1.6}
+.account-selector-missing{color:var(--warning)}
+.account-selector-item>.target-options{padding:0 12px 12px}

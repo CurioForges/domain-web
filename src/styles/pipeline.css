@@ -1,0 +1,126 @@
+/* Atelier pipeline styles. */
+
+.pipeline-lab{
+  display:flex;
+  flex-direction:column;
+  gap:18px
+}
+.lab-explanation{
+  margin:16px 0 24px;
+  line-height:1.9
+}
+.lab-form{
+  display:grid;
+  grid-template-columns:2fr 1fr 1.6fr auto;
+  gap:14px;
+  align-items:end
+}
+.lab-grid{
+  display:grid;
+  grid-template-columns:1fr 1.4fr;
+  gap:18px
+}
+.lab-jobs{
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  max-height:500px;
+  overflow:auto
+}
+.lab-jobs button{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:13px;
+  border:1px solid var(--line);
+  border-radius:7px;
+  text-align:left
+}
+.lab-jobs button.selected{
+  border-color:var(--accent);
+  background:var(--accent-soft)
+}
+.lab-jobs b{
+  font-size:var(--text-small);
+  display:block;
+  max-width:220px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap
+}
+.lab-jobs small{
+  font:var(--text-small) var(--mono);
+  color:var(--muted)
+}
+.lab-id{
+  font:var(--text-small) var(--mono);
+  margin:10px 0 22px;
+  overflow-wrap:anywhere
+}
+.lab-steps{
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  margin:22px 0
+}
+.lab-steps>div{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:10px;
+  border:1px solid var(--line);
+  border-radius:6px
+}
+.lab-steps>div>span{
+  font:var(--text-small) var(--mono);
+  color:var(--muted)
+}
+.lab-steps>div>div{
+  flex:1
+}
+.lab-steps b{
+  font-size:var(--text-small);
+  font-weight:500
+}
+.lab-steps small{
+  display:block;
+  font:var(--text-small) var(--mono);
+  color:var(--muted)
+}
+.lab-output{
+  border-top:1px solid var(--line);
+  margin-top:22px;
+  padding-top:18px
+}
+.lab-output b{
+  font-size:var(--text-small)
+}
+.lab-output pre{
+  font:var(--text-small)/1.8 var(--mono);
+  max-height:260px;
+  overflow:auto;
+  background:var(--bg);
+  padding:15px;
+  border-radius:6px
+}
+.lab-path{
+  font:var(--text-small)/1.8 var(--mono);
+  max-width:360px;
+  overflow-wrap:anywhere;
+  white-space:normal
+}
+@media(max-width:1050px){
+.lab-form{
+  grid-template-columns:1fr 1fr
+}
+.lab-grid{
+  grid-template-columns:1fr
+}
+}
+@media(max-width:600px){
+.lab-form{
+  grid-template-columns:1fr
+}
+}
+

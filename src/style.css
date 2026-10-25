@@ -1,0 +1,5 @@
+/* Existing application entry; new product pages can import styles/index.css. */
+@import './styles/index.css';
+@import './styles/showcase.css';
+@import './styles/pipeline.css';
+@import './styles/logs.css';

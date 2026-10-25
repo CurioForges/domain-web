@@ -1,0 +1,513 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  AtelierShell,
+  Badge,
+  Button,
+  Drawer,
+  EmptyState,
+  Field,
+  Icon,
+  Input,
+  LoadingState,
+  Modal,
+  PageHeading,
+  Panel,
+  RuntimeNavigation,
+  Select,
+} from '../../library';
+import { PublishAccountCard } from '../../composites/PublishAccountCard';
+import { PublishTaskCard } from '../../composites/PublishTaskCard';
+import { invokePublisherHandler } from '../../api/publishers.mjs';
+import { publisherLoginState, publisherText } from '../../publishers-view.mjs';
+import { getRuntimeAvailability, subscribeRuntimeAvailability, watchRuntimeAvailability } from '../../runtime-domains.mjs';
+import '../../styles/publishers.css';
+
+const TASK_KINDS=[
+  {value:'',label:'全部任务'},
+  {value:'publish',label:'发布'},
+  {value:'login',label:'登录'},
+  {value:'session',label:'会话'},
+];
+const TASK_STATUSES=[
+  {value:'',label:'全部状态'},
+  {value:'queued',label:'排队中'},
+  {value:'running',label:'执行中'},
+  {value:'succeeded',label:'已完成'},
+  {value:'failed',label:'失败'},
+  {value:'cancelled',label:'已取消'},
+  {value:'interrupted',label:'已中断'},
+  {value:'needs_human',label:'需要人工处理'},
+];
+
+function messageOf(error){
+  const code=error?.code?publisherText(error.code)+': ':'';
+  return code+publisherText(error?.message,String(error));
+}
+
+function localTimestamp(value){
+  const seconds=Number(value);
+  return Number.isFinite(seconds)&&seconds>0
+    ?new Date(seconds*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
+    :'—';
+}
+
+function redact(value){
+  if(Array.isArray(value))return value.map(redact);
+  if(value&&typeof value==='object'){
+    return Object.fromEntries(Object.entries(value).map(([key,item])=>[
+      key,/cookie|credential|secret|token|password|authorization/i.test(key)?'••••••':redact(item),
+    ]));
+  }
+  return value;
+}
+
+function TaskDetails({task}){
+  if(!task)return null;
+  const fields=[
+    ['任务 ID',task.task_id],
+    ['任务类型',task.kind],
+    ['平台',task.platform],
+    ['发布账号',task.account_name||task.account_key],
+    ['调度任务',task.job_id],
+    ['执行状态',task.status],
+    ['当前阶段',task.stage],
+    ['创建时间',localTimestamp(task.created_at)],
+    ['开始时间',localTimestamp(task.started_at)],
+    ['结束时间',localTimestamp(task.finished_at)],
+    ['最后更新',localTimestamp(task.updated_at)],
+  ].filter(([,value])=>value!=null&&value!=='');
+  return <div className="publish-task-detail">
+    <dl className="publish-task-detail-grid">{fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{String(value)}</dd></div>)}</dl>
+    {task.message&&<section><h3>执行说明</h3><p>{publisherText(task.message)}</p></section>}
+    {task.progress&&<section><h3>步骤进度</h3><pre>{JSON.stringify(task.progress,null,2)}</pre></section>}
+    {task.result!=null&&<section><h3>执行结果</h3><pre>{JSON.stringify(redact(task.result),null,2)}</pre></section>}
+    {task.session_open!=null&&<p className="publish-session-state">{task.session_open?'本机会话窗口仍打开':'本机会话窗口已关闭'}</p>}
+  </div>;
+}
+
+export default function PublishersPage(){
+  const runtimeAvailability=useSyncExternalStore(
+    subscribeRuntimeAvailability,
+    getRuntimeAvailability,
+    getRuntimeAvailability,
+  );
+  const publishersAvailable=!runtimeAvailability.inactiveDomains.includes('publishers');
+  const [accounts,setAccounts]=useState([]);
+  const [tasks,setTasks]=useState([]);
+  const [accountsLoading,setAccountsLoading]=useState(true);
+  const [tasksLoading,setTasksLoading]=useState(true);
+  const [accountsRefreshing,setAccountsRefreshing]=useState(false);
+  const [tasksRefreshing,setTasksRefreshing]=useState(false);
+  const [accountsError,setAccountsError]=useState('');
+  const [tasksError,setTasksError]=useState('');
+  const [notice,setNotice]=useState('');
+  const [actionErrors,setActionErrors]=useState({});
+  const [busyAccount,setBusyAccount]=useState('');
+  const [busyTask,setBusyTask]=useState('');
+  const [platforms,setPlatforms]=useState([]);
+  const [platformsLoading,setPlatformsLoading]=useState(false);
+  const [platformsError,setPlatformsError]=useState('');
+  const [registerOpen,setRegisterOpen]=useState(false);
+  const [registerBusy,setRegisterBusy]=useState(false);
+  const [registerError,setRegisterError]=useState('');
+  const [addAccountTaskError,setAddAccountTaskError]=useState('');
+  const [draft,setDraft]=useState({platform:''});
+  const [addAccountTask,setAddAccountTask]=useState(null);
+  const [deleteTarget,setDeleteTarget]=useState(null);
+  const [deleteBusy,setDeleteBusy]=useState(false);
+  const [cancelTarget,setCancelTarget]=useState(null);
+  const [cancelBusy,setCancelBusy]=useState(false);
+  const [selectedTask,setSelectedTask]=useState(null);
+  const [kindFilter,setKindFilter]=useState('');
+  const [statusFilter,setStatusFilter]=useState('');
+  const [query,setQuery]=useState('');
+  const accountRequest=useRef(false);
+  const taskRequest=useRef(false);
+  const accountHasSnapshot=useRef(false);
+  const taskHasSnapshot=useRef(false);
+  const addTaskRequest=useRef('');
+  const handledAddAccountTask=useRef('');
+
+  useEffect(()=>{watchRuntimeAvailability();},[]);
+  const loginPlatforms=platforms.filter(item=>item.capabilities?.login);
+  const addAccountTaskId=addAccountTask?.task_id||addAccountTask?.id||'';
+  const liveAddAccountTask=addAccountTaskId
+    ?tasks.find(task=>task.task_id===addAccountTaskId)||addAccountTask
+    :addAccountTask;
+
+  const refreshAccounts=useCallback(async({quiet=false}={})=>{
+    if(accountRequest.current)return;
+    accountRequest.current=true;
+    if(!quiet){
+      setAccountsRefreshing(true);
+      if(!accountHasSnapshot.current)setAccountsLoading(true);
+    }
+    try{
+      const value=await invokePublisherHandler('accounts',{});
+      if(!Array.isArray(value))throw new Error('publishers.accounts 未返回账号列表。');
+      setAccounts(value);
+      accountHasSnapshot.current=true;
+      setAccountsError('');
+    }catch(error){
+      setAccountsError(messageOf(error));
+    }finally{
+      accountRequest.current=false;
+      setAccountsLoading(false);
+      setAccountsRefreshing(false);
+    }
+  },[]);
+
+  const refreshTasks=useCallback(async({quiet=false}={})=>{
+    if(taskRequest.current)return;
+    taskRequest.current=true;
+    if(!quiet){
+      setTasksRefreshing(true);
+      if(!taskHasSnapshot.current)setTasksLoading(true);
+    }
+    try{
+      const value=await invokePublisherHandler('tasks',{limit:200});
+      if(!Array.isArray(value))throw new Error('publishers.tasks 未返回任务列表。');
+      setTasks(value);
+      taskHasSnapshot.current=true;
+      setTasksError('');
+    }catch(error){
+      setTasksError(messageOf(error));
+    }finally{
+      taskRequest.current=false;
+      setTasksLoading(false);
+      setTasksRefreshing(false);
+    }
+  },[]);
+
+  const refreshAddAccountTask=useCallback(async taskId=>{
+    if(!taskId||addTaskRequest.current===taskId)return;
+    addTaskRequest.current=taskId;
+    try{
+      const value=await invokePublisherHandler('tasks',{task_id:taskId});
+      if(!Array.isArray(value))throw new Error('publishers.tasks(task_id) 未返回任务列表。');
+      const task=value.find(item=>item.task_id===taskId);
+      if(!task)throw new Error('发布域暂未返回该登录任务。');
+      setAddAccountTask(task);
+      setTasks(current=>{
+        const next=current.filter(item=>item.task_id!==taskId);
+        next.unshift(task);
+        return next.slice(0,200);
+      });
+      setAddAccountTaskError('');
+    }catch(error){
+      setAddAccountTaskError(messageOf(error));
+    }finally{
+      addTaskRequest.current='';
+    }
+  },[]);
+
+  const refreshAll=useCallback(async()=>{
+    await Promise.all([refreshAccounts(),refreshTasks()]);
+  },[refreshAccounts,refreshTasks]);
+
+  useEffect(()=>{
+    if(!publishersAvailable){
+      setAccountsLoading(false);
+      setTasksLoading(false);
+      return undefined;
+    }
+    refreshAll();
+    const timer=window.setInterval(()=>{
+      if(document.visibilityState==='visible')refreshTasks({quiet:true});
+    },5000);
+    const onVisible=()=>{
+      if(document.visibilityState==='visible'){
+        refreshAccounts({quiet:true});
+        refreshTasks({quiet:true});
+      }
+    };
+    const events=new EventSource('/api/events?topics=business');
+    const onBusiness=event=>{
+      try{
+        const value=JSON.parse(event.data);
+        if(value?.event==='publishers.account.changed')refreshAccounts({quiet:true});
+      }catch{}
+    };
+    events.addEventListener('business',onBusiness);
+    document.addEventListener('visibilitychange',onVisible);
+    window.addEventListener('focus',onVisible);
+    return()=>{
+      window.clearInterval(timer);
+      events.removeEventListener('business',onBusiness);
+      events.close();
+      document.removeEventListener('visibilitychange',onVisible);
+      window.removeEventListener('focus',onVisible);
+    };
+  },[publishersAvailable,refreshAccounts,refreshAll,refreshTasks]);
+
+  useEffect(()=>{
+    if(!publishersAvailable||!addAccountTaskId||!['queued','running'].includes(addAccountTask?.status))return undefined;
+    refreshAddAccountTask(addAccountTaskId);
+    const timer=window.setInterval(()=>refreshAddAccountTask(addAccountTaskId),5000);
+    return()=>window.clearInterval(timer);
+  },[publishersAvailable,addAccountTaskId,addAccountTask?.status,refreshAddAccountTask]);
+
+  const openRegistration=useCallback(async()=>{
+    setRegisterOpen(true);
+    setRegisterError('');
+    setPlatformsError('');
+    setAddAccountTask(null);
+    setAddAccountTaskError('');
+    handledAddAccountTask.current='';
+    setDraft({platform:''});
+    setPlatformsLoading(true);
+    try{
+      const value=await invokePublisherHandler('platforms',{});
+      if(!Array.isArray(value))throw new Error('publishers.platforms 未返回平台列表。');
+      setPlatforms(value);
+      setDraft(current=>({
+        ...current,
+        platform:current.platform&&value.some(item=>item.id===current.platform&&item.capabilities?.login)
+          ?current.platform
+          :value.find(item=>item.capabilities?.login)?.id||'',
+      }));
+    }catch(error){
+      setPlatformsError(messageOf(error));
+    }finally{
+      setPlatformsLoading(false);
+    }
+  },[]);
+
+  const startAccountLogin=useCallback(async event=>{
+    event.preventDefault();
+    if(!draft.platform)return;
+    setRegisterBusy(true);
+    setRegisterError('');
+    try{
+      const result=await invokePublisherHandler('login',{platform:draft.platform},'Durable');
+      const task=result?.task||result;
+      const taskId=task?.task_id||task?.id||result?.task_id;
+      if(!taskId)throw new Error('publishers.login 已返回，但没有可跟踪的登录任务 ID。');
+      const trackedTask={...task,task_id:taskId};
+      setAddAccountTask(trackedTask);
+      setAddAccountTaskError('');
+      setNotice('扫码登录任务已启动；请在发布域所在主机完成浏览器操作。');
+      await refreshTasks({quiet:true});
+    }catch(error){
+      setRegisterError(messageOf(error));
+    }finally{
+      setRegisterBusy(false);
+    }
+  },[draft,refreshTasks]);
+
+  useEffect(()=>{
+    if(!publishersAvailable||!liveAddAccountTask||!addAccountTaskId||liveAddAccountTask.status!=='succeeded'||handledAddAccountTask.current===addAccountTaskId)return;
+    handledAddAccountTask.current=addAccountTaskId;
+    const account=liveAddAccountTask.result?.account;
+    const accountName=publisherText(account?.name||account?.account_name||account?.account_id,'');
+    const suffix=accountName?'「'+accountName+'」':'';
+    setNotice(liveAddAccountTask.result?.created===false
+      ?'登录完成，已更新现有账号'+suffix+'的会话。'
+      :liveAddAccountTask.result?.created===true
+        ?'登录完成，发布域已登记新账号'+suffix+'。'
+        :'登录任务已完成，正在同步账号列表。');
+    refreshAccounts({quiet:true});
+  },[publishersAvailable,liveAddAccountTask,addAccountTaskId,refreshAccounts]);
+
+  const runAccountAction=useCallback(async(account,handler,data,successMessage)=>{
+    const key=account.key;
+    setBusyAccount(key);
+    setActionErrors(current=>({...current,[key]:''}));
+    setNotice('');
+    try{
+      const result=await invokePublisherHandler(handler,data,'Durable');
+      if(result?.accepted===false)throw new Error(result.message||'发布域未受理此操作。');
+      if(handler==='login'||handler==='session'){
+        const taskId=result?.task_id?'（任务 '+result.task_id+'）':'';
+        setNotice(successMessage+taskId+'；请在发布域所在主机完成浏览器操作。');
+        await Promise.all([refreshAccounts({quiet:true}),refreshTasks({quiet:true})]);
+      }else{
+        setNotice(successMessage);
+        await refreshAccounts({quiet:true});
+      }
+    }catch(error){
+      setActionErrors(current=>({...current,[key]:messageOf(error)}));
+    }finally{
+      setBusyAccount('');
+    }
+  },[refreshAccounts,refreshTasks]);
+
+  const deleteAccount=useCallback(async()=>{
+    if(!deleteTarget)return;
+    const account=deleteTarget;
+    setDeleteBusy(true);
+    setBusyAccount(account.key);
+    setActionErrors(current=>({...current,[account.key]:''}));
+    try{
+      const result=await invokePublisherHandler('account_delete',{account_key:account.key},'Durable');
+      if(result?.accepted===false)throw new Error(result.message||'发布域未受理删除请求。');
+      setDeleteTarget(null);
+      setNotice('删除请求已受理；账号从列表消失后才算删除完成。');
+      await refreshAccounts({quiet:true});
+    }catch(error){
+      setActionErrors(current=>({...current,[account.key]:messageOf(error)}));
+    }finally{
+      setDeleteBusy(false);
+      setBusyAccount('');
+    }
+  },[deleteTarget,refreshAccounts]);
+
+  const cancelPublish=useCallback(async()=>{
+    if(!cancelTarget?.task_id)return;
+    const task=cancelTarget;
+    setCancelBusy(true);
+    setBusyTask(task.task_id);
+    setNotice('');
+    try{
+      const result=await invokePublisherHandler('publish_cancel',{task_id:task.task_id},'Durable');
+      if(result?.accepted===false)throw new Error(result.message||'发布域未受理取消请求。');
+      setCancelTarget(null);
+      setNotice('取消请求已受理；平台可能已经提交，最终状态仍可能是已完成。');
+      await refreshTasks({quiet:true});
+    }catch(error){
+      setTasksError(messageOf(error));
+    }finally{
+      setCancelBusy(false);
+      setBusyTask('');
+    }
+  },[cancelTarget,refreshTasks]);
+
+  const accountCounts=useMemo(()=>({
+    total:accounts.length,
+    loggedIn:accounts.filter(account=>publisherLoginState(account)==='valid').length,
+    needsAttention:accounts.filter(account=>account.lifecycle_state==='delete_failed'||account.check_state==='failed'||publisherLoginState(account)==='invalid').length,
+  }),[accounts]);
+
+  const visibleTasks=useMemo(()=>{
+    const needle=query.trim().toLocaleLowerCase();
+    return tasks.filter(task=>{
+      if(kindFilter&&task.kind!==kindFilter)return false;
+      if(statusFilter&&task.status!==statusFilter)return false;
+      if(!needle)return true;
+      return [task.task_id,task.job_id,task.title,task.platform,task.account_name,task.account_key,task.message]
+        .some(value=>String(value||'').toLocaleLowerCase().includes(needle));
+    });
+  },[tasks,kindFilter,statusFilter,query]);
+  const selectedTaskView=selectedTask
+    ?tasks.find(task=>task.task_id===selectedTask.task_id)||selectedTask
+    :null;
+
+  return <AtelierShell workspace="工作空间" navigation={<RuntimeNavigation active="publishers"/>} activePage="publishers">
+    {!publishersAvailable
+      ?<>
+        <PageHeading title="发布管理" description="发布域当前未上线，此页面会在发布域恢复后自动显示。"/>
+        <Panel className="publishers-list-state">
+          <EmptyState title="发布域当前未上线">发布管理入口已隐藏；域恢复后页面会自动恢复。</EmptyState>
+        </Panel>
+      </>
+      :<>
+    <PageHeading
+      title="发布管理"
+      description="管理发布账号，跟踪登录与发布执行结果。"
+      actions={<div className="publishers-page-actions">
+        <Button variant="primary" icon="plus" onClick={openRegistration}>添加账号</Button>
+        <Button icon="sliders" disabled={accountsRefreshing||tasksRefreshing} onClick={refreshAll}>{accountsRefreshing||tasksRefreshing?'读取中…':'刷新'}</Button>
+      </div>}
+    />
+
+    {notice&&<div className="publishers-notice" role="status">{notice}<button type="button" aria-label="关闭提示" onClick={()=>setNotice('')}><Icon name="close" size={15}/></button></div>}
+
+    <section className="publishers-section" aria-labelledby="publishers-accounts-title">
+      <div className="publishers-section-heading">
+        <div><h2 id="publishers-accounts-title">发布账号</h2><p>账号登记和会话状态由发布域维护。</p></div>
+        <Badge>{accountHasSnapshot.current?accountCounts.total+' 个账号':'账号'}</Badge>
+      </div>
+      <div className="publishers-overview">
+        <div><span>已登记</span><strong>{accountHasSnapshot.current?accountCounts.total:'—'}</strong></div>
+        <div><span>已登录</span><strong>{accountHasSnapshot.current?accountCounts.loggedIn:'—'}</strong></div>
+        <div><span>需要处理</span><strong>{accountHasSnapshot.current?accountCounts.needsAttention:'—'}</strong></div>
+      </div>
+      {accountsError&&<div className="publishers-alert" role="alert">账号读取失败：{accountsError}</div>}
+      {accountsLoading&&!accountHasSnapshot.current
+        ?<Panel className="publishers-list-state"><LoadingState/></Panel>
+        :accounts.length
+          ?<div className="publishers-account-list">{accounts.map(account=><PublishAccountCard
+            key={account.key}
+            account={account}
+            busy={busyAccount===account.key}
+            error={actionErrors[account.key]}
+            onCheck={value=>runAccountAction(value,'check',{account_key:value.key},'账号检查已受理。')}
+            onLogin={value=>runAccountAction(value,'login',{account_key:value.key},'登录任务已受理')}
+            onSession={value=>runAccountAction(value,'session',{account_key:value.key},'会话窗口请求已受理')}
+            onDelete={setDeleteTarget}
+          />)}</div>
+          :accountsError?<Panel className="publishers-list-state"><p>读取失败时不显示空账号列表。</p></Panel>
+            :<Panel className="publishers-empty"><EmptyState title="还没有发布账号">扫码登录后，发布域会识别并登记账号；之后可以在这里检查登录状态和会话。</EmptyState></Panel>}
+    </section>
+
+    <section className="publishers-section publishers-tasks-section" aria-labelledby="publishers-tasks-title">
+      <div className="publishers-section-heading">
+        <div><h2 id="publishers-tasks-title">发布活动</h2><p>显示发布、登录和会话任务；任务由任务管理流程派发。</p></div>
+        <Badge>{taskHasSnapshot.current?tasks.length+' 条记录':'任务记录'}</Badge>
+      </div>
+      <Panel className="publishers-task-toolbar">
+        <label><span>任务类型</span><Select value={kindFilter} options={TASK_KINDS} onChange={event=>setKindFilter(event.target.value)}/></label>
+        <label><span>执行状态</span><Select value={statusFilter} options={TASK_STATUSES} onChange={event=>setStatusFilter(event.target.value)}/></label>
+        <label className="publishers-task-search"><span>搜索记录</span><Input type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder="任务 ID、账号或执行说明"/></label>
+      </Panel>
+      {tasksError&&<div className="publishers-alert" role="alert">任务读取失败：{tasksError}</div>}
+      {tasksLoading&&!taskHasSnapshot.current
+        ?<Panel className="publishers-list-state"><LoadingState/></Panel>
+        :visibleTasks.length
+          ?<div className="publishers-task-list">{visibleTasks.map(task=><PublishTaskCard
+            key={task.task_id||task.id}
+            task={task}
+            busy={busyTask===(task.task_id||task.id)}
+            onOpen={setSelectedTask}
+            onCancel={task.kind==='publish'&&['queued','running'].includes(task.status)?setCancelTarget:undefined}
+          />)}</div>
+          :tasksError?<Panel className="publishers-list-state"><p>读取失败时不显示空任务历史。</p></Panel>
+            :<Panel className="publishers-empty"><EmptyState title={tasks.length?'没有匹配的任务':'还没有发布活动'}>{tasks.length?'调整搜索内容或筛选条件。':'创建任务后，发布执行记录会显示在这里。'}</EmptyState></Panel>}
+      {taskHasSnapshot.current&&<p className="publishers-task-footnote">最近读取 {tasks.length} 条记录，状态每 5 秒同步。</p>}
+    </section>
+
+    <Modal open={registerOpen} onClose={()=>{if(!registerBusy)setRegisterOpen(false);}} title="添加发布账号" footer={<>
+      <Button disabled={registerBusy} onClick={()=>setRegisterOpen(false)}>{liveAddAccountTask?'关闭':'取消'}</Button>
+      {!liveAddAccountTask&&<Button variant="primary" disabled={registerBusy||platformsLoading||!draft.platform||!loginPlatforms.length} onClick={startAccountLogin}>{registerBusy?'正在启动…':'开始扫码添加'}</Button>}
+    </>}>
+      {platformsLoading&&<p className="publishers-modal-state">正在读取发布平台…</p>}
+      {platformsError&&<div className="publishers-alert" role="alert">平台列表读取失败：{platformsError}</div>}
+      {registerError&&<div className="publishers-alert" role="alert">启动登录失败：{registerError}</div>}
+      {!platformsLoading&&!platformsError&&!loginPlatforms.length&&<p className="publishers-modal-state">发布域暂未报告支持登录的平台。</p>}
+      {!liveAddAccountTask&&!platformsLoading&&!platformsError&&loginPlatforms.length>0&&<form className="publishers-register-form" onSubmit={startAccountLogin}>
+        <Field label="发布平台">
+          <Select value={draft.platform} options={loginPlatforms.map(item=>({value:item.id,label:item.display_name||item.id}))} onChange={event=>setDraft({platform:event.target.value})}/>
+        </Field>
+        <p className="publishers-modal-state">启动后会打开发布域所在主机的浏览器。扫码完成后，发布域会识别账号信息并自动登记，无需手填账号 ID。</p>
+      </form>}
+      {liveAddAccountTask&&<div className="publishers-add-task-state">
+        <PublishTaskCard task={liveAddAccountTask} onOpen={setSelectedTask}/>
+        {liveAddAccountTask.status==='succeeded'
+          ?<p role="status">{liveAddAccountTask.result?.created===false?'登录完成，现有账号已更新。':liveAddAccountTask.result?.created===true?'登录完成，新账号已登记。':'登录任务已完成，账号列表正在同步。'}</p>
+          :liveAddAccountTask.status==='needs_human'
+            ?<p role="status">请按任务提示完成必要的人工步骤；系统不会自动重试。</p>
+            :<p role="status">任务状态会自动更新。你可以关闭此窗口，稍后在发布活动中查看。</p>}
+      </div>}
+    </Modal>
+
+    <Modal open={!!deleteTarget} onClose={()=>{if(!deleteBusy)setDeleteTarget(null);}} title="删除发布账号" footer={<>
+      <Button disabled={deleteBusy} onClick={()=>setDeleteTarget(null)}>取消</Button>
+      <Button variant="danger" disabled={deleteBusy} onClick={deleteAccount}>{deleteBusy?'正在提交…':'确认删除'}</Button>
+    </>}>
+      <p>确定删除「{publisherText(deleteTarget?.name||deleteTarget?.account_id,'该账号')}」？请求受理后，账号卡片会保留到发布域确认删除完成。</p>
+    </Modal>
+
+    <Modal drawer open={!!selectedTaskView} onClose={()=>setSelectedTask(null)} title="发布任务详情">
+      <TaskDetails task={selectedTaskView}/>
+    </Modal>
+
+    <Modal open={!!cancelTarget} onClose={()=>{if(!cancelBusy)setCancelTarget(null);}} title="取消发布任务" footer={<>
+      <Button disabled={cancelBusy} onClick={()=>setCancelTarget(null)}>返回</Button>
+      <Button variant="danger" disabled={cancelBusy} onClick={cancelPublish}>{cancelBusy?'正在提交…':'确认取消'}</Button>
+    </>}>
+      <p>将向发布域发送取消请求。若平台已经提交，任务最终状态仍可能是已完成。</p>
+      {cancelTarget&&<p className="publish-cancel-task">{publisherText(cancelTarget.title||cancelTarget.task_id)}</p>}
+    </Modal>
+      </>}
+  </AtelierShell>;
+}

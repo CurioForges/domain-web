@@ -1,0 +1,7 @@
+import React,{useEffect,useState} from 'react';
+import {Badge,Button,Icon} from '../ui';
+/** daemons.videos or pool item, both retain original URL and job/use linkage. */
+export function CollectedItemCard({item,kind='video',onCreateTask,onOpenTask,onPin,busy=false}){
+  const [failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[item.thumbnail]);
+  return <article className="collected-item-card"><div className="collected-thumbnail">{item.thumbnail&&!failed?<img src={item.thumbnail} alt={item.title||'采集内容'} loading="lazy" onError={()=>setFailed(true)}/>:<Icon name={kind==='video'?'play':'book'} size={24}/>}</div><div><header><strong>{item.title||item.url||'无标题'}</strong>{item.job_id&&<Badge>已关联任务</Badge>}{item.used_job_id&&<Badge>已使用</Badge>}</header><p className="muted">{item.channel_id||item.source||item.source_name||'未知来源'}{item.duration>0&&` · ${Math.round(item.duration)} 秒`}{item.heat!=null&&` · 热度 ${item.heat}`}</p>{item.summary&&<p>{item.summary}</p>}<footer>{/^https?:\/\//i.test(item.url||'')&&<a href={item.url} target="_blank" rel="noreferrer">查看原文 ↗</a>}{item.job_id&&onOpenTask?<Button size="small" onClick={()=>onOpenTask(item.job_id)}>查看任务</Button>:onCreateTask&&<Button size="small" disabled={busy||!!item.used_job_id} onClick={()=>onCreateTask(item)}>创建任务</Button>}{kind==='news'&&onPin&&<Button size="small" disabled={busy} onClick={()=>onPin(item,!item.pinned)}>{item.pinned?'取消置顶':'置顶'}</Button>}</footer></div></article>;
+}

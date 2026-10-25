@@ -1,0 +1,112 @@
+
+.assembly-panel{
+  padding:22px
+}
+.assembly-heading{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:15px;
+  margin-bottom:18px
+}
+.assembly-heading h2{
+  font-size:17px;
+  font-weight:500
+}
+.assembly-heading span{
+  font-size:var(--text-small);
+  color:var(--muted)
+}
+.assembly-grid{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:12px
+}
+.domain-status{
+  text-align:left;
+  border:1px solid var(--line);
+  border-radius:7px;
+  padding:15px;
+  background:var(--bg);
+  min-width:0
+}
+.domain-status:hover{
+  border-color:var(--accent)
+}
+.domain-status .row{
+  gap:7px
+}
+.domain-status b{
+  font:var(--text-small) var(--mono)
+}
+.domain-status .badge{
+  margin-left:auto;
+  font-size:var(--text-small)
+}
+.domain-status>small{
+  display:block;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font:var(--text-small) var(--mono);
+  color:var(--muted);
+  margin:10px 0
+}
+.domain-status>span{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  font-size:var(--text-small);
+  color:var(--muted)
+}
+.assembly-foot{
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:space-between;
+  gap:8px;
+  margin-top:17px;
+  font-size:var(--text-small);
+  color:var(--muted)
+}
+.assembly-foot code{
+  font-size:var(--text-small)
+}
+@media(max-width:1200px){
+.assembly-grid{
+  grid-template-columns:1fr 1fr
+}
+}
+@media(max-width:600px){
+.assembly-panel{
+  padding:16px
+}
+}
+@media(max-width:600px){
+.assembly-grid{
+  grid-template-columns:1fr
+}
+}
+@media(max-width:600px){
+.assembly-heading{
+  align-items:flex-start;
+  flex-direction:column
+}
+}
+@media(max-width:600px){
+.domain-status{
+  padding:13px
+}
+}
+.assembly-detail-title{margin-top:25px}
+.assembly-detail-json{white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto;background:var(--bg);padding:16px;font:var(--text-small)/1.9 var(--mono);border-radius:7px;margin-top:22px}
+.assembly-card-top{gap:8px;flex-wrap:wrap}
+.assembly-status-control{position:relative;flex:none;margin-left:auto}
+.assembly-status-button{display:inline-flex;align-items:center;gap:4px;border:0;padding:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.assembly-status-control .badge{margin-left:0}
+.assembly-status-button:not(:disabled):hover .badge{outline:1px solid var(--accent)}
+.assembly-status-button:disabled{cursor:default}
+.assembly-control-options{position:absolute;z-index:20;top:calc(100% + 6px);right:0;min-width:132px;padding:5px;background:var(--surface,var(--bg));border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #0002}
+.assembly-control-option{display:block;width:100%;padding:8px 10px;border:0;border-radius:5px;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.assembly-control-option:hover,.assembly-control-option:focus-visible{background:var(--surface-hover,var(--bg));color:var(--accent)}
+.assembly-control-option:disabled{opacity:.55;cursor:default}
+.assembly-details{display:flex;align-items:center;justify-content:space-between;width:100%;border:0;padding:0;background:none;color:var(--muted);font-size:var(--text-small);cursor:pointer;text-align:left}.assembly-details:hover{color:var(--accent)}
