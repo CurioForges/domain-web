@@ -155,7 +155,7 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 | PipelineSteps | `definition` = Pipeline 域推送的单管线声明；`run` = 当前 attempt；`checkpoints` = `pipelines.inspect(view=job)` 返回的数据；`onStepSelect(step)`。毫秒耗时不转成错误单位，未知步骤仍保留。 |
 | SpecForm | `fields` 为域自有字段声明；`value`、`onChange`、`disabled`。支持字符串、数字、布尔、文本及枚举；未知类型显式提示。 |
 | PublishTargetPicker | `accounts` 为 publishers.accounts 原数组；`value` = `[{connection_id,visibility,declaration}]`；`onChange`。connection_id 使用账号 key，空声明保留。 |
-| TaskCreatePanel | `pipelines` = Pipeline 域推送的完整声明快照；`accounts`；`onSubmit({request_id,pipeline,params})`。无 fields 时显式 JSON 编辑；失败重提沿用同一次 request_id。 |
+| TaskCreatePanel | `pipelines` = Pipeline 域推送的完整声明快照；`accounts`；`onSubmit({video_url,target_lang,priority,task_type,pipeline_params})`；`onProbeSource(source,{pipeline})`。无 fields 时显式 JSON 编辑；失败重提沿用同一次 request_id。 |
 
 展示入口 `/#batch-one`。展示层通过官方 SDK 读取实际域；控件内部不自建任务状态机、不触发外部发布。已有 PipelineLab 保留用于原迁移回归。
 `TaskCard` 审核调整：整行单栏，左侧 16:9 封面，右侧详细任务数据；新增 `media`（按 video_url 匹配 daemons.videos 原始数据）与 `pipelineLabel`。封面来自 thumbnail/cover_url；无封面、读取失败均明确占位，绝不虚构。显示频道、语言、优先级、创建/开始/结束、步骤计数和逐目标发布状态。
@@ -172,6 +172,8 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 | PublishAccountCard | account=publishers.accounts，status.logged_in 三态；onCheck/onLogin/onSession；不渲染 creds。 |
 | LoginSessionPanel | task=publishers.tasks 的 login/session；accounts=publishers.accounts；onLogin(account) 调用 `publishers.login` 启动域内浏览器，用户手动登录，面板显示域上报状态，不读取截图或远程操控浏览器。 |
 | PublishTaskCard | task_id（持久记录）/id（活动记录）、kind/status/stage/message/result；done 为发布完成，不混用 scheduler.succeeded；不凭 stage 猜百分比。 |
+| PublishUploadProgress | `upload` 来自 TaskView.progress.upload；`waitingForUpload` 来自 progress.waiting_for_upload。分别展示 elapsed_sec 总耗时与 idle_sec 未推进时长，background 表示后台上传，stalled 表示停滞；平台估算字节明确标记约数。 |
+| PublishTaskEvidence | `task` 为 TaskView，`onLoad(taskId)` 由调用方通过 publishers.task_evidence 读取。只展示 RPC 返回的 PNG/base64，区分终态页面与最后上传快照，标明拍摄时间、状态和步骤；历史缺图与图片过期明确提示。 |
 
 入口 `/#batch-two`。默认实际数据，明确标识的样例只用于外观与本地合成媒体验证；样例不调用域操作。
 
@@ -182,9 +184,9 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 | ChannelPublishBindingMatrix | daemons.channels × publishers.accounts + `domain.storage.query({domain:'scheduler',category:'scheduler_channel_targets'})`；保存调用 `scheduler.channel_targets_edit`，保留逐账号 visibility/declaration，新增边用域规则默认值。 |
 | PublishActivityCalendar | 与 Studio 原 `PublishActivity` 保持相同语义：以 `daemons.videos.published_at` 统计绑定频道源视频上传活跃度，不代表 Atelier 对外发布；绑定边将账号映射到频道。 |
 | SchedulingTimeline | 只读 `daemons_profile` 中 `_record_kind=outlook` 的物化瞭望与 `daemons.schedule_pending`；显式点击刷新才调用会重算并持久化的 `daemons.schedule_outlook`。 |
-| TermReviewPanel | 读取 task 域 `task_glossary_terms` 的 `term/translation/domains/aliases/status/source/context/gloss/origin`。当前 task 注册表没有术语编辑处理器，因此只读展示并明确说明审核命令尚不可用。 |
+| TermReviewPanel | 读取 Web 域通过原生 SDK 跨域读取的 `pipelines_glossary_terms`，展示 `term/translation/domains/aliases/status/source/context/gloss/origin`；支持关键词、领域、状态筛选，以及候选确认、退回、编辑、删除、清理。实际可用操作由 `pipelines.video_term_add/edit/remove/clear` 注册状态决定。 |
 
-入口 `/#batch-three`。四个组件按当前各域真实字段构建；缺少账号、绑定、分配或术语时展示实际空态。
+入口 `/#batch-three`。四个组件按当前各域真实字段构建；缺少账号、绑定、分配或术语时展示实际空态。正式页面 `/terms` 复用 `TermReviewPanel`；新增与编辑表单通过统一表单、弹窗组件完成，写操作使用上述四个处理器。
 
 ## 第四批：媒体资产库
 
@@ -197,3 +199,11 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 
 Web 域通过 `/api/component-batch-four` 用官方 SDK 调用 `media.kinds` / `media.list`；两个处理器均为只读。media 域当前的资产文件位置是库内相对路径，Web 尚无文件访问/上传协议，所以组件明确不做预览和写入。
 
+
+任务视频源验证：`TaskCreatePanel` 的 `onProbeSource(source, {pipeline})` 回调返回真实媒体元数据或抛出失败；正式页面复用 `src/api/task-source.mjs` 调用 `engines.probe_source`（Ephemeral，等待60秒）。输入停止650ms后触发；改源/切换管线/关闭组件使旧响应失效。只有当前来源验证成功才能提交。URL语法检查只作输入提示，不能替代后端媒体可用性验证；本地路径也通过引擎消息验证，不由Web直接读文件。
+
+来源展示元数据：新建任务将验证结果的 title、thumbnail、duration 分别传给 scheduler.submit 顶层 title、thumbnail、source_duration_sec，并随任务持久返回。TaskCard 优先使用任务自己的标题和源封面，时长优先使用来源时长；source_duration_sec 不替代成片 video_duration_sec。原链接保留在“源视频”入口。
+
+任务卡片操作：TaskCard 以 canDelete + onAction 控制删除入口，仅允许非 running 的已声明任务状态。删除前复用 ConfirmDialog 说明只删除调度记录/检查点，保留媒体和执行审计，不停止发布任务或撤回平台稿件。JobsPage 经现有 /api/command → Durable scheduler.delete 发送 {job_id}；操作结束或失败后强制重读列表，清理失败保留页面错误。底部状态/进度与查看/控制/删除按钮组分别布局。
+
+任务卡片域可用性：TaskCard 的 showChannel/showPublishing 由 JobsPage 现有 runtime-domains 状态镜像驱动；监控域离线隐藏频道字段，发布域离线隐藏目标标签、发布状态/错误/未启用提示及发布操作。TaskCreatePanel.showPublishTargets 同步隐藏发布目标及合集字段，不改变已保存任务参数。发布目标标签使用账号 key 跳转 /publishers?account_key=...，PublishAccountCard 提供稳定锚点与高亮；页面在账号实际加载后定位，账号缺失明确提示，不靠额外轮询。

@@ -1,5 +1,5 @@
 import React,{useId} from 'react';
-import {Badge} from '../ui';
+import {Badge,Checkbox,Radio} from '../ui';
 import {publisherLoginState,publisherText} from '../publishers-view.mjs';
 import '../styles/account-selector.css';
 
@@ -39,12 +39,11 @@ export function AccountSelector({
   const renderAccount=(account)=>{
     const selected=mode==='single'?value===account.key:selectedKeys.includes(account.key);
     const loginState=publisherLoginState(account);
-    const inputType=mode==='single'?'radio':'checkbox';
+    const Selection=mode==='single'?Radio:Checkbox;
     const accountDisabled=disabled||disabledKeySet.has(account.key);
     return <div className="account-selector-item" key={account.key}>
       <label className={`account-option${selected?' is-selected':''}${accountDisabled?' is-disabled':''}`}>
-        <input
-          type={inputType}
+        <Selection
           name={mode==='single'?(name||generatedName):undefined}
           checked={selected}
           disabled={accountDisabled}
@@ -64,7 +63,7 @@ export function AccountSelector({
 
   return <div className="account-selector" role="group" aria-label={ariaLabel}>
     {emptyOption&&mode==='single'&&<label className={`account-option account-option-empty${!value?' is-selected':''}`}>
-      <input type="radio" name={name||generatedName} checked={!value} disabled={disabled} onChange={()=>onChange?.('')}/>
+      <Radio name={name||generatedName} checked={!value} disabled={disabled} onChange={()=>onChange?.('')}/>
       <span className="account-option-copy">
         <strong>{emptyOption.label||'自动选择'}</strong>
         {emptyOption.description&&<small>{emptyOption.description}</small>}

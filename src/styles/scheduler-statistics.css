@@ -1,0 +1,90 @@
+.scheduler-statistics-card{padding:22px;margin-top:14px;min-width:0}
+.scheduler-statistics-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:17px;border-bottom:1px solid var(--line)}
+.scheduler-statistics-title{display:flex;align-items:center;gap:11px;min-width:0}
+.scheduler-statistics-icon{display:grid;place-items:center;width:36px;height:36px;flex:none;border-radius:9px;background:var(--accent-soft);color:var(--accent)}
+.scheduler-statistics-title h2{margin:0;font-size:17px;font-weight:500}
+.scheduler-statistics-title p{margin:5px 0 0;color:var(--muted);font-size:var(--text-small);line-height:1.5}
+.scheduler-statistics-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}
+.scheduler-statistics-actions>span{color:var(--muted);font-size:var(--text-small);white-space:nowrap}
+.scheduler-statistics-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:17px 0}
+.scheduler-stat-metric{display:flex;flex-direction:column;gap:5px;min-width:0;padding:13px 15px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.scheduler-stat-metric>span,.scheduler-stat-metric>small{color:var(--muted);font-size:var(--text-small)}
+.scheduler-stat-metric>strong{overflow:hidden;color:var(--ink);font-size:26px;font-weight:500;line-height:1.2;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.scheduler-stat-metric.is-running>strong{color:var(--accent)}
+.scheduler-stat-metric.is-success>strong{color:var(--accent)}
+.scheduler-statistics-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 24px;border-top:1px solid var(--line)}
+.scheduler-stat-section{min-width:0;padding:17px 0 19px;border-bottom:1px solid var(--line)}
+.scheduler-stat-section h3,.scheduler-stat-running h3{display:flex;align-items:center;gap:6px;margin:0 0 13px;font-size:14px;font-weight:500}
+.scheduler-stat-status-list{display:flex;flex-direction:column;gap:10px}
+.scheduler-stat-status-row{display:grid;grid-template-columns:minmax(80px,110px) minmax(50px,1fr) 44px;align-items:center;gap:10px;color:var(--muted);font-size:var(--text-small)}
+.scheduler-stat-status-row>b{text-align:right;color:var(--ink);font-weight:500;font-variant-numeric:tabular-nums}
+.scheduler-stat-meter{height:7px;overflow:hidden;border-radius:99px;background:var(--surface-alt)}
+.scheduler-stat-meter>i{display:block;height:100%;min-width:0;border-radius:inherit;background:var(--accent);transition:width .2s ease}
+.scheduler-stat-meter>.state-queued,.scheduler-stat-meter>.state-idle{background:#9ca696}
+.scheduler-stat-meter>.state-running,.scheduler-stat-meter>.state-publishing{background:#6b91a4}
+.scheduler-stat-meter>.state-failed,.scheduler-stat-meter>.state-blocked_pipeline{background:var(--danger)}
+.scheduler-stat-meter>.state-cancelled,.scheduler-stat-meter>.state-discarded{background:#b0a38f}
+.scheduler-stat-meter>.state-waiting_pipeline,.scheduler-stat-meter>.state-pending{background:var(--warning)}
+.scheduler-stat-meter>.state-needs_human{background:var(--warning)}
+.scheduler-stat-trend-legend{display:flex;justify-content:flex-end;gap:14px;margin:-2px 0 8px;color:var(--muted);font-size:var(--text-small)}
+.scheduler-stat-trend-legend span{display:flex;align-items:center;gap:5px}
+.scheduler-stat-trend-legend i{width:8px;height:8px;border-radius:2px;background:var(--accent)}
+.scheduler-stat-trend-legend i.succeeded{background:#8a9b86}
+.scheduler-stat-trend-legend i.failed{background:var(--danger)}
+.scheduler-stat-trend-legend i.cancelled{background:#b0a38f}
+.scheduler-stat-trend-columns{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;min-height:126px;border-bottom:1px solid var(--line)}
+.scheduler-stat-trend-day{display:flex;min-width:0;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;color:var(--muted);font-size:11px}
+.scheduler-stat-bars{display:flex;align-items:flex-end;justify-content:center;gap:3px;width:100%;height:92px;border-bottom:1px solid var(--line)}
+.scheduler-stat-bars>i{width:min(16px,34%);min-height:0;border-radius:3px 3px 0 0;background:var(--accent)}
+.scheduler-stat-bars>.completed-stack{display:flex;flex:none;flex-direction:column-reverse;justify-content:flex-start;align-items:stretch;width:min(16px,34%);overflow:hidden;border-radius:3px 3px 0 0}
+.scheduler-stat-bars>.completed-stack>i{display:block;width:100%;min-height:0;flex:none;background:#8a9b86}
+.scheduler-stat-bars>.completed-stack>i.failed{background:var(--danger)}
+.scheduler-stat-bars>.completed-stack>i.cancelled{background:#b0a38f}
+.scheduler-stat-section-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;color:var(--muted);font-size:var(--text-small)}
+.scheduler-stat-section-toolbar .choice-control{width:auto;flex:none}
+.scheduler-stat-section-toolbar .input{width:auto;min-width:132px;min-height:31px;padding:5px 9px}
+.scheduler-stat-breakdown-head,.scheduler-stat-breakdown-row{display:grid;grid-template-columns:minmax(100px,1.5fr) minmax(48px,.45fr) minmax(60px,.65fr) minmax(80px,1fr);align-items:center;gap:8px}
+.scheduler-stat-breakdown-head{padding:0 0 7px;color:var(--muted);font-size:11px}
+.scheduler-stat-breakdown-row{min-height:48px;border-top:1px solid var(--line);font-size:var(--text-small);font-variant-numeric:tabular-nums}
+.scheduler-stat-breakdown-row>strong,.scheduler-stat-breakdown-row>b{font-weight:500}
+.scheduler-stat-breakdown-name{display:flex;min-width:0;flex-direction:column;gap:3px}
+.scheduler-stat-breakdown-name strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.scheduler-stat-breakdown-name small{overflow:hidden;color:var(--muted);text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.scheduler-stat-publish-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:15px}
+.scheduler-stat-publish-summary>div{display:flex;flex-direction:column;gap:4px;min-width:0;padding:10px;border-radius:7px;background:var(--bg)}
+.scheduler-stat-publish-summary span{color:var(--muted);font-size:11px}
+.scheduler-stat-publish-summary strong{font-size:19px;font-weight:500;font-variant-numeric:tabular-nums}
+.scheduler-stat-publish-statuses{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px}
+.scheduler-stat-publish-statuses .scheduler-stat-status-row{grid-template-columns:minmax(72px,1fr) minmax(25px,.8fr) 30px;gap:6px;font-size:11px}
+.scheduler-stat-publish-statuses .scheduler-stat-meter{height:5px}
+.scheduler-stat-platforms{display:flex;flex-direction:column;margin-top:14px;border-top:1px solid var(--line)}
+.scheduler-stat-platform{padding:10px 0;border-bottom:1px solid var(--line)}
+.scheduler-stat-platform>div{display:flex;justify-content:space-between;gap:10px}
+.scheduler-stat-platform strong{font-size:var(--text-small);font-weight:500}
+.scheduler-stat-platform>div span,.scheduler-stat-platform p{color:var(--muted);font-size:11px}
+.scheduler-stat-platform p{display:flex;flex-wrap:wrap;gap:5px 12px;margin:6px 0 0}
+.scheduler-stat-placeholder{margin:0;color:var(--muted);font-size:var(--text-small);line-height:1.6}
+.scheduler-stat-error{margin:0;padding:9px 10px;border-radius:6px;background:color-mix(in srgb,var(--danger) 7%,var(--surface));color:var(--danger);font-size:var(--text-small);line-height:1.6;overflow-wrap:anywhere}
+.scheduler-stat-footnote{margin:9px 0 0;color:var(--muted);font-size:11px;line-height:1.55}
+.scheduler-stat-running{padding-top:16px;border-top:1px solid var(--line)}
+.scheduler-stat-running-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.scheduler-stat-running-list article{display:flex;min-width:0;flex-direction:column;gap:9px;padding:10px;border:1px solid var(--line);border-radius:7px;background:var(--bg)}
+.scheduler-stat-running-summary{display:flex;min-width:0;align-items:center;justify-content:space-between;gap:12px;padding-bottom:9px;border-bottom:1px solid var(--line)}
+.scheduler-stat-running-summary>div{display:flex;min-width:0;flex-direction:column;gap:3px}
+.scheduler-stat-running-title{flex:1}
+.scheduler-stat-running-title strong{font-size:var(--text-small);font-weight:500}
+.scheduler-stat-running-summary>.scheduler-stat-running-actions{display:flex;flex:none;flex-direction:row;align-items:center;justify-content:flex-end;gap:10px}
+.scheduler-stat-running-actions .btn{min-height:29px}
+.scheduler-stat-running-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scheduler-stat-running-actions>span{flex:none;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.scheduler-stat-running-meta{display:flex;min-width:0;align-items:baseline;gap:8px 20px;flex-wrap:wrap}
+.scheduler-stat-running-meta>div{display:flex;min-width:0;align-items:baseline;gap:6px}
+.scheduler-stat-running-meta small{flex:none;color:var(--muted);font-size:11px}
+.scheduler-stat-running-meta span{font-size:11px;font-weight:500;overflow-wrap:anywhere}
+.scheduler-stat-running-progress{width:100%;height:5px;overflow:hidden;border-radius:99px;background:var(--surface-alt)}
+.scheduler-stat-running-progress i{display:block;height:100%;border-radius:inherit;background:var(--accent)}
+.scheduler-statistics-footnote{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:15px;color:var(--muted);font-size:11px;line-height:1.5}
+@media(max-width:900px){.scheduler-statistics-grid{grid-template-columns:1fr}.scheduler-stat-section{padding:15px 0}.scheduler-stat-trend-columns{min-height:112px}}
+@media(max-width:650px){.scheduler-statistics-card{padding:16px}.scheduler-statistics-heading{align-items:flex-start;flex-direction:column}.scheduler-statistics-actions{justify-content:space-between;width:100%}.scheduler-statistics-metrics{grid-template-columns:1fr 1fr;gap:8px}.scheduler-stat-metric{padding:11px}.scheduler-stat-metric>strong{font-size:23px}.scheduler-stat-breakdown-head,.scheduler-stat-breakdown-row{grid-template-columns:minmax(70px,1fr) 44px 52px 70px;gap:5px}.scheduler-stat-breakdown-head{font-size:10px}.scheduler-stat-breakdown-row{font-size:11px}.scheduler-stat-publish-statuses{grid-template-columns:1fr}.scheduler-stat-running-list{grid-template-columns:1fr}}
+
+.scheduler-stat-breakdown-section.is-full-width{grid-column:1 / -1}

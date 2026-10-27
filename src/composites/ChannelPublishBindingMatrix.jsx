@@ -14,7 +14,7 @@ export function ChannelPublishBindingMatrix({channels=[],accounts=[],bindings=[]
     {!channels.length||!accounts.length?<p className="muted">{!channels.length?'暂无登记频道。':'暂无发布账号，无法建立绑定。'}</p>:<div className="binding-matrix-scroll"><table className="binding-matrix"><thead><tr><th>监控频道</th>{accounts.map(account=><th key={account.key}>{account.name||account.account_id}<small>{account.platform}</small></th>)}<th>操作</th></tr></thead><tbody>{rows.map(({channel,stored,draft})=>{
       const changed=JSON.stringify(stored)!==JSON.stringify(draft);
       return <tr key={channel.channel_id} className={selectedChannel===channel.channel_id?'is-selected':''}>
-        <th><button className="binding-channel-select" onClick={()=>onSelectChannel?.(channel.channel_id)}>{channel.channel_name||channel.channel_id}</button><small>{channel.channel_id}</small></th>
+        <th><Button variant="plain" className="binding-channel-select" onClick={()=>onSelectChannel?.(channel.channel_id)}>{channel.channel_name||channel.channel_id}</Button><small>{channel.channel_id}</small></th>
         {accounts.map(account=>{const edge=draft.find(item=>item.connection_id===account.key);return <td key={account.key}><Checkbox aria-label={`${channel.channel_name||channel.channel_id} 绑定 ${account.name||account.key}`} checked={!!edge} disabled={!onSave||busy} onChange={event=>{const next=event.target.checked?[...draft,{connection_id:account.key,visibility:'private',declaration:'ai_generated'}]:draft.filter(item=>item.connection_id!==account.key);setDrafts(value=>({...value,[channel.channel_id]:next}));}}/></td>;})}
         <td><Button size="small" disabled={!onSave||busy||!changed} onClick={()=>onSave(channel.channel_id,draft)}>保存</Button></td>
       </tr>;

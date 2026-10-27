@@ -1,6 +1,7 @@
 import React from 'react';
 import {Badge,Button,Icon} from '../ui';
 import {publisherLoginState,publisherText} from '../publishers-view.mjs';
+import {publishAccountAnchor} from '../publisher-links.mjs';
 
 const loginLabels={valid:'已登录',invalid:'未登录',unknown:'登录状态未知'};
 const checkLabels={idle:'未检查',queued:'等待检查',running:'正在检查',completed:'检查完成',failed:'检查失败'};
@@ -13,7 +14,7 @@ function timestamp(value){
 }
 
 /** Render the current publishers AccountView contract; credential material is never exposed. */
-export function PublishAccountCard({account,onCheck,onLogin,onSession,onDelete,busy=false,error=''}) {
+export function PublishAccountCard({account,onCheck,onLogin,onSession,onDelete,busy=false,error='',highlighted=false}) {
   const lifecycle=publisherText(account.lifecycle_state,'active');
   const login=publisherLoginState(account);
   const check=publisherText(account.check_state,'idle');
@@ -23,7 +24,7 @@ export function PublishAccountCard({account,onCheck,onLogin,onSession,onDelete,b
   const checkTone=check==='failed'?'danger':check==='running'||check==='queued'?'warning':'neutral';
   const unavailable=lifecycle!=='active';
 
-  return <article className="publish-account-card">
+  return <article id={publishAccountAnchor(account.key)} tabIndex={-1} className={`publish-account-card${highlighted?' is-linked':''}`}>
     <header>
       <span className="account-avatar"><Icon name="user" size={22}/></span>
       <div><strong>{publisherText(account.name||account.account_id)}</strong><small>{publisherText(account.platform)} · {publisherText(account.account_id)}</small></div>

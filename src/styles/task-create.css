@@ -1,0 +1,9 @@
+.task-source-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.task-source-input{position:relative;min-width:0}
+.task-source-input .input{padding-right:38px}
+.task-source-check{position:absolute;right:11px;bottom:10px;display:grid;place-items:center;color:var(--accent);pointer-events:none}
+.task-source-feedback:empty{display:none}
+.task-source-feedback p{margin:0;font-size:var(--text-small);line-height:1.6;overflow-wrap:anywhere}
+.task-source-valid{color:var(--accent)}
+.task-source-failure{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.task-source-failure .btn{flex:none}

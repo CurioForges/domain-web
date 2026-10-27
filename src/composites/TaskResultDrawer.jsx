@@ -16,7 +16,6 @@ export function TaskResultDrawer({job,onClose}){
     return()=>abort.abort();
   },[job?.job_id,revision]);
   return <Modal title="任务产出结果" open={!!job} onClose={onClose}><div className="task-result-view">
-    {job&&<code>{job.job_id}</code>}
     {state.loading?<LoadingState/>:state.error?<div role="alert"><p className="error-text">结果读取失败：{state.error}</p><Button onClick={()=>setRevision(value=>value+1)}>重新读取</Button></div>:state.data&&<TaskResultPanel key={job?.job_id} job={state.data.job} output={state.data.output} media={state.data.media}/>}
   </div></Modal>;
 }

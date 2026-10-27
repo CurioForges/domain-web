@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AtelierShell,
   Badge,
   Button,
   Checkbox,
+  ComboBox,
   EmptyState,
   Field,
   Input,
@@ -14,13 +15,16 @@ import {
   Select,
   RuntimeNavigation,
   ConfirmDialog,
+  TaskCreatePanel,
 } from '../../library';
 import { MonitorSourceCard } from '../../composites/MonitorSourceCard';
 import { AccountSelector } from '../../composites/AccountSelector';
 import { PublishTargetPicker } from '../../composites/PublishTargetPicker';
 import { readChannelPublishTargets } from '../../composites/ChannelPublishBindingMatrix';
 import { invokeHandler } from '../../api/handler-call.mjs';
-import { isDomainActive, readRuntimeDomains } from '../../runtime-domains.mjs';
+import { probeTaskSource } from '../../api/task-source.mjs';
+import { getRuntimeAvailability, subscribeRuntimeAvailability } from '../../runtime-domains.mjs';
+import { publisherText } from '../../publishers-view.mjs';
 import '../../styles/monitor.css';
 
 const PLATFORM_LABELS = { youtube: 'YouTube', bilibili: 'Bilibili' };
@@ -30,6 +34,7 @@ function freshDraft(source = {}) {
   return {
     channel_input: source.channel_url || '',
     channel_name: source.channel_name || '',
+    domain: String(source.domain || '').trim(),
     collection_name: source.collection_name || '',
     cookie_account: source.cookie_account || '',
     enabled: asBool(source.enabled, true),
@@ -101,7 +106,40 @@ function safeVideoUrl(value) {
   }
 }
 
-function DiscoveredVideo({ video }) {
+function videoMatchKeys(value) {
+  const video = typeof value === 'string' ? null : value;
+  const rawUrl = typeof value === 'string' ? value : videoField(video, 'url') || videoField(video, 'video_url') || video?.params?.video_url || video?.pipeline_params?.video_url;
+  const urlText = safeVideoUrl(rawUrl);
+  const keys = [];
+  const videoId = video && videoField(video, 'video_id');
+  if (videoId) keys.push(`id:${String(videoId).trim().toLowerCase()}`);
+  if (!urlText) return keys;
+  const url = new URL(urlText);
+  const host = url.hostname.toLowerCase().replace(/^www\./, '');
+  const youtube = ['youtube.com', 'm.youtube.com', 'youtu.be'].includes(host);
+  if (youtube) {
+    const youtubeId = host === 'youtu.be'
+      ? url.pathname.split('/').filter(Boolean)[0]
+      : url.searchParams.get('v') || url.pathname.match(/^\/(?:shorts|embed|live)\/([^/?]+)/)?.[1];
+    if (youtubeId) keys.push(`youtube:${youtubeId.toLowerCase()}`);
+  }
+  const pathname = url.pathname.replace(/\/+$/, '') || '/';
+  const query = new URLSearchParams(url.searchParams);
+  for (const key of [...query.keys()]) {
+    if (/^utm_/i.test(key) || ['feature', 'si', 'ref', 't', 'start', 'time_continue'].includes(key.toLowerCase())) query.delete(key);
+  }
+  query.sort();
+  keys.push(`url:${url.protocol}//${host}${pathname}${query.size ? `?${query}` : ''}`);
+  return [...new Set(keys)];
+}
+
+function findExistingVideoJob(jobs, video) {
+  const videoKeys = new Set(videoMatchKeys(video));
+  if (!videoKeys.size) return null;
+  return jobs.find(job => videoMatchKeys(job).some(key => videoKeys.has(key))) || null;
+}
+
+function DiscoveredVideo({ video, job, jobsStatus, onCreateTask }) {
   const [thumbnailFailed, setThumbnailFailed] = useState(false);
   const title = videoField(video, 'title') || videoField(video, 'video_id') || '未命名视频';
   const url = safeVideoUrl(videoField(video, 'url'));
@@ -135,12 +173,21 @@ function DiscoveredVideo({ video }) {
         </div>
         <time className="monitor-video-published">发布于 {formatVideoTimestamp(publishedAt)}</time>
         {discoveredAt != null && <time className="monitor-video-published">发现于 {formatVideoTimestamp(discoveredAt)}</time>}
+        <div className="monitor-video-actions">
+          {job?.job_id
+            ? <a className="btn secondary small" href={`/jobs?job_id=${encodeURIComponent(job.job_id)}`}>查看任务</a>
+            : jobsStatus === 'loading'
+              ? <Button size="small" disabled>正在检查任务…</Button>
+            : url
+              ? <Button size="small" onClick={() => onCreateTask(video)}>创建任务</Button>
+              : <Button size="small" disabled>视频地址不可用</Button>}
+        </div>
       </div>
     </article>
   );
 }
 
-function ChannelSettingsFields({ draft, onChange, editing, channelPlatform, sessionAccounts, sessionAccountsLoading, sessionAccountsError, publishTargets, onPublishTargetsChange, publishTargetsLoading, publishTargetsError, pipelineCatalog, pipelineCatalogLoading, pipelineCatalogError }) {
+function ChannelSettingsFields({ draft, onChange, editing, showPublishTargets, channelPlatform, sessionAccounts, sessionAccountsLoading, sessionAccountsError, publishAccounts, publishAccountsLoading, publishAccountsError, publishTargets, onPublishTargetsChange, publishTargetsLoading, publishTargetsError, pipelineCatalog, pipelineCatalogLoading, pipelineCatalogError, domainOptions }) {
   const set = (key, value) => onChange(current => ({ ...current, [key]: value }));
   const platformAccounts = sessionAccounts.filter(account => account.platform === channelPlatform);
   const pipelines = pipelineCatalog?.pipelines || [];
@@ -153,8 +200,18 @@ function ChannelSettingsFields({ draft, onChange, editing, channelPlatform, sess
       <Field label="频道名称">
         <Input value={draft.channel_name} onChange={event => set('channel_name', event.target.value)} placeholder="探测后自动填充，可修改" />
       </Field>
-      <Field label="采集分组" help="可选，用于给该频道的发现记录标记分组。">
-        <Input value={draft.collection_name} onChange={event => set('collection_name', event.target.value)} placeholder="例如：建筑频道" />
+      <Field label="领域 slug（术语库按此匹配，空=通用池）">
+        <ComboBox
+          aria-label="名词领域 slug"
+          options={domainOptions}
+          value={draft.domain}
+          onChange={event => set('domain', event.target.value)}
+          placeholder="选填，例如：star-citizen"
+          autoComplete="off"
+        />
+      </Field>
+      <Field label="自动发布合集" help="频道自动任务进入发布流程时使用；留空时使用频道名称。">
+        <Input value={draft.collection_name} onChange={event => set('collection_name', event.target.value)} placeholder="留空时使用频道名称" />
       </Field>
       <Field label="轮询间隔（秒）">
         <NumberInput min="10" step="1" value={draft.poll_interval} onChange={event => set('poll_interval', event.target.value)} />
@@ -189,8 +246,7 @@ function ChannelSettingsFields({ draft, onChange, editing, channelPlatform, sess
       {!pipelineCatalogLoading && pipelineCatalogError && <p className="monitor-form-error" role="alert">管线声明读取失败：{pipelineCatalogError}</p>}
       {!pipelineCatalogLoading && !pipelineCatalogError && !pipelines.length && <p className="monitor-probe-help" role="status">{pipelineCatalog?.pipeline_registry?.error || '当前没有可用的自动任务管线。'}</p>}
       {editing && <div className="monitor-session-field">
-        <div className="field" role="group" aria-labelledby="monitor-session-account-label">
-          <span id="monitor-session-account-label" className="monitor-session-label">采集登录态账号（可选）</span>
+        <Field group label="采集登录态账号（可选）" help="只显示同平台账号。此账号只在频道采集需要登录态时使用；指定后固定使用该账号会话，留空则尝试同平台任一有效会话。它不设置发布目标。">
           {sessionAccountsLoading
             ? <p className="monitor-session-state" role="status">正在读取平台登录态账号…</p>
             : sessionAccountsError
@@ -205,26 +261,23 @@ function ChannelSettingsFields({ draft, onChange, editing, channelPlatform, sess
                 emptyMessage={`暂无${PLATFORM_LABELS[channelPlatform] || channelPlatform || '当前平台'}的登录态账号。公开频道仍可在无需登录时监控。`}
                 missingMessage={`当前指定的${PLATFORM_LABELS[channelPlatform] || channelPlatform || '平台'}登录态账号不可用。请选择其他账号，或选择“自动选择”清除指定。`}
               />}
-          <small>只显示同平台账号。此账号只在频道采集需要登录态时使用；指定后固定使用该账号会话，留空则尝试同平台任一有效会话。它不设置发布目标。</small>
-        </div>
+        </Field>
       </div>}
-      {editing && <div className="monitor-session-field monitor-publish-target-field">
-        <div className="field" role="group" aria-labelledby="monitor-publish-target-label">
-          <span id="monitor-publish-target-label" className="monitor-session-label">频道自动任务的发布目标</span>
-          {publishTargetsLoading
-            ? <p className="monitor-session-state" role="status">正在读取频道发布目标…</p>
+      {showPublishTargets && <div className="monitor-session-field monitor-publish-target-field">
+        <Field group label="频道自动任务的发布目标" help="发现视频后自动创建的任务会使用这里绑定的账号发布；任务自身明确指定发布目标时优先使用任务设置。这里与上方的采集登录态账号分开保存。">
+          {publishTargetsLoading || publishAccountsLoading
+            ? <p className="monitor-session-state" role="status">{editing ? '正在读取频道发布目标和发布账号…' : '正在读取发布账号…'}</p>
             : <>
               {publishTargetsError && <p className="monitor-session-error" role="alert">发布目标读取失败：{publishTargetsError}</p>}
-              {sessionAccountsError && <p className="monitor-session-error" role="alert">发布账号读取失败：{sessionAccountsError}</p>}
+              {publishAccountsError && <p className="monitor-session-error" role="alert">发布账号读取失败：{publishAccountsError}</p>}
               <PublishTargetPicker
-                accounts={sessionAccounts}
+                accounts={publishAccounts || []}
                 value={publishTargets}
                 onChange={onPublishTargetsChange}
-                disabled={publishTargetsLoading || !!publishTargetsError || sessionAccountsLoading}
+                disabled={publishTargetsLoading || !!publishTargetsError || publishAccountsLoading}
               />
             </>}
-          <small>发现视频后自动创建的任务会使用这里绑定的账号发布；任务自身明确指定发布目标时优先使用任务设置。这里与上方的采集登录态账号分开保存。</small>
-        </div>
+        </Field>
       </div>}
       <div className="monitor-checks">
         {editing && <Checkbox label="启用频道监控" checked={draft.enabled} onChange={event => set('enabled', event.target.checked)} />}
@@ -239,10 +292,18 @@ function ChannelSettingsFields({ draft, onChange, editing, channelPlatform, sess
 }
 
 export default function MonitorPage() {
+  const runtimeAvailability = useSyncExternalStore(
+    subscribeRuntimeAvailability,
+    getRuntimeAvailability,
+    getRuntimeAvailability,
+  );
+  const domainAvailable = runtimeAvailability.initialized
+    ? !runtimeAvailability.inactiveDomains.includes('daemons')
+    : null;
+  const publishersAvailable = !runtimeAvailability.inactiveDomains.includes('publishers');
   const [channels, setChannels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [domainAvailable, setDomainAvailable] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pollStatus, setPollStatus] = useState(null);
@@ -258,9 +319,23 @@ export default function MonitorPage() {
   const [removeTarget, setRemoveTarget] = useState(null);
   const [videoPanels, setVideoPanels] = useState({});
   const videoRequests = useRef(new Set());
+  const [jobs, setJobs] = useState([]);
+  const [jobsStatus, setJobsStatus] = useState('loading');
+  const [videoTaskDialog, setVideoTaskDialog] = useState(null);
+  const [videoTaskCatalog, setVideoTaskCatalog] = useState(null);
+  const [videoTaskLoading, setVideoTaskLoading] = useState(false);
+  const [videoTaskError, setVideoTaskError] = useState('');
+  const videoTaskGeneration = useRef(0);
   const [sessionAccounts, setSessionAccounts] = useState([]);
   const [sessionAccountsLoading, setSessionAccountsLoading] = useState(false);
   const [sessionAccountsError, setSessionAccountsError] = useState('');
+  const [publishBindings, setPublishBindings] = useState([]);
+  const [publishBindingsLoading, setPublishBindingsLoading] = useState(false);
+  const [publishBindingsError, setPublishBindingsError] = useState('');
+  const [publishBindingsLoaded, setPublishBindingsLoaded] = useState(false);
+  const [knownTermDomains, setKnownTermDomains] = useState([]);
+  const [publishTargetFilter, setPublishTargetFilter] = useState('');
+  const [taskTypeFilter, setTaskTypeFilter] = useState('');
   const [publishTargets, setPublishTargets] = useState([]);
   const [publishTargetsLoading, setPublishTargetsLoading] = useState(false);
   const [publishTargetsError, setPublishTargetsError] = useState('');
@@ -268,21 +343,109 @@ export default function MonitorPage() {
   const [taskCatalogLoading, setTaskCatalogLoading] = useState(false);
   const [taskCatalogError, setTaskCatalogError] = useState('');
 
+  const refreshPublishData = useCallback(async () => {
+    setPublishBindingsLoading(true);
+    setSessionAccountsLoading(true);
+    setPublishBindingsError('');
+    setSessionAccountsError('');
+    try {
+      const response = await fetch('/api/component-batch-three');
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      const errors = result.errors || [];
+      const accountsError = errors.find(item => item.source === 'accounts')?.error || '';
+      const bindingsError = errors.find(item => item.source === 'bindings')?.error || '';
+      const jobsError = errors.find(item => item.source === 'jobs')?.error || '';
+      const termsError = errors.find(item => item.source === 'terms')?.error || '';
+      setSessionAccounts(Array.isArray(result.accounts) ? result.accounts : []);
+      setPublishBindings(Array.isArray(result.bindings) ? result.bindings : []);
+      if (!termsError) {
+        const termDomains = (Array.isArray(result.terms) ? result.terms : []).flatMap(row => {
+          const term = row?.data && typeof row.data === 'object' ? row.data : row;
+          return Array.isArray(term?.domains) ? term.domains : [];
+        }).map(value => String(value || '').trim()).filter(Boolean);
+        setKnownTermDomains([...new Set(termDomains)]);
+      }
+      if (Array.isArray(result.jobs) && !jobsError) {
+        setJobs(result.jobs);
+        setJobsStatus('ready');
+      } else {
+        setJobsStatus('error');
+      }
+      setSessionAccountsError(accountsError || (!Array.isArray(result.accounts) ? '账号数据格式无效' : ''));
+      setPublishBindingsError(bindingsError || (!Array.isArray(result.bindings) ? '绑定数据格式无效' : ''));
+    } catch (reason) {
+      const message = reason.message || String(reason);
+      setJobsStatus('error');
+      setSessionAccountsError(message);
+      setPublishBindingsError(message);
+    } finally {
+      setPublishBindingsLoading(false);
+      setSessionAccountsLoading(false);
+      setPublishBindingsLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!videoTaskDialog) return undefined;
+    const controller = new AbortController();
+    let current = true;
+    setVideoTaskCatalog(null);
+    setVideoTaskLoading(true);
+    setVideoTaskError('');
+    fetch('/api/task-create-data', { signal: controller.signal })
+      .then(async response => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        if (!Array.isArray(result.pipelines)) throw new Error('管线声明格式无效');
+        return result;
+      })
+      .then(result => { if (current) setVideoTaskCatalog(result); })
+      .catch(reason => { if (current && reason.name !== 'AbortError') setVideoTaskError(reason.message || String(reason)); })
+      .finally(() => { if (current) setVideoTaskLoading(false); });
+    return () => { current = false; controller.abort(); };
+  }, [videoTaskDialog]);
+
+  const createTaskForVideo = useCallback(video => setVideoTaskDialog({ video, generation: ++videoTaskGeneration.current }), []);
+  const submitVideoTask = useCallback(async payload => {
+    const response = await fetch('/api/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'submit', ...payload }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+    return { ...result, video_url: result.video_url || payload.video_url };
+  }, []);
+  const recordCreatedVideoTask = useCallback(job => {
+    setJobs(current => [job, ...current.filter(item => item.job_id !== job.job_id)]);
+  }, []);
+
+  const savePublishBindingsLocally = useCallback((channelId, targets) => {
+    setPublishBindings(current => {
+      const remaining = current.filter(row =>
+        (row.data?.data?.channel_id || row.data?.channel_id || row.channel_id) !== channelId,
+      );
+      return targets.length ? [...remaining, { channel_id: channelId, targets }] : remaining;
+    });
+  }, []);
+
   const refresh = useCallback(async ({ quiet = false, onQuietError } = {}) => {
+    if (domainAvailable == null) return;
     if (!quiet) {
       setRefreshing(true);
       setError('');
       setNotice('');
       setPollStatus(null);
     }
+    if (!domainAvailable) {
+      setChannels([]);
+      setPublishBindingsLoaded(false);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
-      const domains = await readRuntimeDomains();
-      const available = isDomainActive(domains, 'daemons');
-      setDomainAvailable(available);
-      if (!available) {
-        setChannels([]);
-        return;
-      }
       const data = await invokeHandler('daemons.channels', {}, 'Ephemeral', 30);
       if (!Array.isArray(data)) throw new Error('daemons.channels 未返回频道列表');
       setChannels(data);
@@ -294,9 +457,20 @@ export default function MonitorPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [domainAvailable]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { if (domainAvailable != null) refresh(); }, [domainAvailable, refresh]);
+
+  useEffect(() => {
+    if (domainAvailable !== true || publishBindingsLoaded) return;
+    setPublishBindingsLoaded(true);
+    void refreshPublishData();
+  }, [domainAvailable, publishBindingsLoaded, refreshPublishData]);
+
+  const refreshPage = () => {
+    void refresh();
+    if (domainAvailable === true) void refreshPublishData();
+  };
 
   useEffect(() => {
     if (!dialog) return undefined;
@@ -340,48 +514,66 @@ export default function MonitorPage() {
   }, [dialog?.mode]);
 
   useEffect(() => {
-    if (dialog?.mode !== 'edit') return undefined;
-    let current = true;
-    setSessionAccounts([]);
-    setSessionAccountsLoading(true);
-    setSessionAccountsError('');
-    setPublishTargets([]);
-    setPublishTargetsLoading(true);
-    setPublishTargetsError('');
-    fetch('/api/component-batch-three')
-      .then(async response => {
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        return result;
-      })
-      .then(result => {
-        if (!current) return;
-        const accountError = result.errors?.find(item => item.source === 'accounts')?.error;
-        if (accountError) setSessionAccountsError(accountError);
-        else if (Array.isArray(result.accounts)) setSessionAccounts(result.accounts);
-        else setSessionAccountsError('账号数据格式无效');
-
-        const bindingError = result.errors?.find(item => item.source === 'bindings')?.error;
-        if (bindingError) setPublishTargetsError(bindingError);
-        else if (Array.isArray(result.bindings)) setPublishTargets(readChannelPublishTargets(result.bindings, dialog.channel.channel_id));
-        else setPublishTargetsError('频道绑定数据格式无效');
-      })
-      .catch(reason => {
-        if (current) {
-          setSessionAccountsError(reason.message || String(reason));
-          setPublishTargetsError(reason.message || String(reason));
-        }
-      })
-      .finally(() => {
-        if (current) {
-          setSessionAccountsLoading(false);
-          setPublishTargetsLoading(false);
-        }
-      });
-    return () => { current = false; };
-  }, [dialog?.mode, dialog?.channel?.channel_id]);
+    if (dialog?.mode !== 'edit') return;
+    setPublishTargets(readChannelPublishTargets(publishBindings, dialog.channel.channel_id));
+    setPublishTargetsLoading(publishBindingsLoading || (domainAvailable === true && !publishBindingsLoaded));
+    setPublishTargetsError(publishBindingsError);
+  }, [dialog?.mode, dialog?.channel?.channel_id, publishBindings, publishBindingsLoading, publishBindingsLoaded, publishBindingsError, domainAvailable]);
 
   const enabledCount = useMemo(() => channels.filter(channel => asBool(channel.enabled, true)).length, [channels]);
+  const domainOptions = useMemo(() => [...new Set([
+    ...knownTermDomains,
+    ...channels.map(channel => String(channel.domain || '').trim()).filter(Boolean),
+  ])].sort((left, right) => left.localeCompare(right, 'zh-CN')), [channels, knownTermDomains]);
+  const publishDataPending = publishBindingsLoading || (domainAvailable === true && !publishBindingsLoaded);
+
+  const targetsByChannel = useMemo(() => new Map(channels.map(channel => [
+    channel.channel_id,
+    readChannelPublishTargets(publishBindings, channel.channel_id),
+  ])), [channels, publishBindings]);
+  const accountByKey = useMemo(() => new Map(sessionAccounts.map(account => [account.key, account])), [sessionAccounts]);
+  const publishTargetIds = useMemo(() => [...new Set(
+    [...targetsByChannel.values()].flatMap(targets => targets.map(target => target.connection_id).filter(Boolean)),
+  )].sort(), [targetsByChannel]);
+  const publishTargetLabel = key => {
+    const account = accountByKey.get(key);
+    if (!account) return key;
+    const platform = publisherText(PLATFORM_LABELS[account.platform] || account.platform, '平台未知');
+    const accountName = publisherText(account.name || account.account_id, key);
+    return [platform, accountName].filter(Boolean).join(' · ') || key;
+  };
+  const publishTargetOptions = useMemo(() => [
+    { value: '', label: '全部发布目标' },
+    { value: '__unbound__', label: '未绑定发布目标' },
+    ...publishTargetIds.map(key => ({ value: key, label: publishTargetLabel(key) })),
+  ], [publishTargetIds, sessionAccounts]);
+  const taskTypeIds = useMemo(() => [...new Set(
+    channels.map(channel => String(channel.task_type || 'video_translate').trim()).filter(Boolean),
+  )].sort(), [channels]);
+  const taskTypeOptions = useMemo(() => [
+    { value: '', label: '全部任务类型' },
+    ...taskTypeIds.map(id => ({
+      value: id,
+      label: taskCatalog?.pipelines?.find(pipeline => pipeline.id === id)?.label || id,
+    })),
+  ], [taskTypeIds, taskCatalog]);
+  const filteredChannels = useMemo(() => channels.filter(channel => {
+    if (taskTypeFilter && (channel.task_type || 'video_translate') !== taskTypeFilter) return false;
+    if (!publishTargetFilter) return true;
+    const targets = targetsByChannel.get(channel.channel_id) || [];
+    if (publishTargetFilter === '__unbound__') return targets.length === 0;
+    return targets.some(target => target.connection_id === publishTargetFilter);
+  }), [channels, publishTargetFilter, taskTypeFilter, targetsByChannel]);
+
+  useEffect(() => {
+    if (publishTargetFilter && publishTargetFilter !== '__unbound__' && !publishTargetIds.includes(publishTargetFilter)) {
+      setPublishTargetFilter('');
+    }
+  }, [publishTargetFilter, publishTargetIds]);
+
+  useEffect(() => {
+    if (taskTypeFilter && !taskTypeIds.includes(taskTypeFilter)) setTaskTypeFilter('');
+  }, [taskTypeFilter, taskTypeIds]);
 
   const setBusy = useCallback((channelId, value) => {
     setBusyIds(current => {
@@ -432,6 +624,9 @@ export default function MonitorPage() {
     probeGeneration.current += 1;
     setDialog({ mode: 'add' });
     setDraft(freshDraft());
+    setPublishTargets([]);
+    setPublishTargetsLoading(false);
+    setPublishTargetsError('');
     setProbe(null);
     setProbeError('');
     setFormError('');
@@ -442,6 +637,9 @@ export default function MonitorPage() {
     probeGeneration.current += 1;
     setDialog({ mode: 'edit', channel });
     setDraft(freshDraft(channel));
+    setPublishTargets(readChannelPublishTargets(publishBindings, channel.channel_id));
+    setPublishTargetsLoading(publishBindingsLoading || (domainAvailable === true && !publishBindingsLoaded));
+    setPublishTargetsError(publishBindingsError);
     setProbe(null);
     setProbeError('');
     setFormError('');
@@ -532,6 +730,7 @@ export default function MonitorPage() {
           channel_input: draft.channel_input.trim(),
           probe_id: probe.probe_id,
           channel_name: draft.channel_name.trim(),
+          domain: draft.domain.trim(),
           collection_name: draft.collection_name.trim(),
           auto_job: draft.auto_job,
           task_type,
@@ -547,7 +746,22 @@ export default function MonitorPage() {
           if (result?.code === 'probe_expired') setProbe(null);
           throw new Error(result?.error || '频道登记失败');
         }
-        setNotice('频道已登记');
+        if (publishTargets.length) {
+          try {
+            await invokeHandler('scheduler.channel_targets_edit', {
+              channel_id: probe.channel_id,
+              targets: publishTargets,
+            }, 'Durable', 40);
+            savePublishBindingsLocally(probe.channel_id, publishTargets);
+          } catch (reason) {
+            setDialog(null);
+            setProbe(null);
+            setNotice(`频道已登记，但发布目标绑定失败：${reason.message || String(reason)}。可在频道编辑中重试绑定。`);
+            await refresh({ quiet: true });
+            return;
+          }
+        }
+        setNotice(publishTargets.length ? '频道已登记，发布目标已保存' : '频道已登记');
       } else {
         const channel = dialog.channel;
         if (publishTargetsLoading || publishTargetsError) throw new Error('频道发布目标尚未成功读取，暂不能保存设置；关闭并重新打开编辑窗口会自动重试读取。');
@@ -558,10 +772,12 @@ export default function MonitorPage() {
             targets: publishTargets,
           }, 'Durable', 40);
           targetsSaved = true;
+          savePublishBindingsLocally(channel.channel_id, publishTargets);
           await invokeHandler('daemons.channel_edit', {
             channel_id: channel.channel_id,
             values: {
               channel_name: draft.channel_name.trim(),
+              domain: draft.domain.trim(),
               collection_name: draft.collection_name.trim(),
               cookie_account: draft.cookie_account.trim(),
               enabled: draft.enabled,
@@ -654,37 +870,67 @@ export default function MonitorPage() {
       <PageHeading
         title="频道监控"
         description="管理已登记的视频频道、轮询规则与自动任务行为。"
-        actions={<div className="monitor-page-actions"><Button onClick={() => refresh()} disabled={refreshing} icon="sliders">{refreshing ? '读取中…' : '刷新频道'}</Button><Button variant="primary" onClick={openAdd} icon="plus">添加频道</Button></div>}
+        actions={<div className="monitor-page-actions"><Button onClick={refreshPage} disabled={refreshing || publishDataPending} icon="sliders">{refreshing || publishDataPending ? '读取中…' : '刷新频道'}</Button><Button variant="primary" onClick={openAdd} icon="plus">添加频道</Button></div>}
       />
 
       {error && <div className="monitor-alert" role="alert">频道监控数据或操作失败：{error}</div>}
       {notice && <div className="monitor-notice" role="status">{notice}</div>}
 
-      {domainAvailable === false ? (
+      {domainAvailable == null ? (
+        <Panel className="monitor-unavailable">
+          <EmptyState title="正在读取频道监控状态">等待内核域状态观察快照。</EmptyState>
+        </Panel>
+      ) : domainAvailable === false ? (
         <Panel className="monitor-unavailable">
           <EmptyState title="频道监控当前不可用">此页面依赖 daemons 域；域装配并启动后，频道监控入口会自动显示。</EmptyState>
         </Panel>
       ) : (
         <>
           <Panel className="monitor-overview">
-            <div><span>登记频道</span><strong>{loading ? '…' : channels.length}</strong></div>
-            <div><span>正在监控</span><strong>{loading ? '…' : enabledCount}</strong></div>
-            <p
-              className={pollStatus ? `monitor-overview-status ${pollStatus.tone}` : undefined}
-              title={pollStatus?.message}
-              role={pollStatus ? (pollStatus.tone === 'error' ? 'alert' : 'status') : undefined}
-              aria-live={pollStatus ? 'polite' : undefined}
-            >{pollStatus?.message || '频道平台类型由探测结果识别；设置在保存后由 daemons 域直接读取。'}</p>
+            <div className="monitor-overview-stat"><span>登记频道</span><strong>{loading ? '…' : channels.length}</strong></div>
+            <div className="monitor-overview-stat"><span>正在监控</span><strong>{loading ? '…' : enabledCount}</strong></div>
+            <div className="monitor-overview-filter">
+              <Field label="发布目标">
+                <Select
+                  aria-label="按发布目标筛选监控源"
+                  value={publishTargetFilter}
+                  options={publishTargetOptions}
+                  disabled={publishDataPending || !!publishBindingsError}
+                  onChange={event => setPublishTargetFilter(event.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="monitor-overview-filter">
+              <Field label="任务类型">
+                <Select
+                  aria-label="按任务类型筛选监控源"
+                  value={taskTypeFilter}
+                  options={taskTypeOptions}
+                  onChange={event => setTaskTypeFilter(event.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="monitor-overview-note">
+              {publishDataPending && <span className="monitor-source-filter-state" role="status">正在读取发布目标…</span>}
+              {publishBindingsError && <span className="monitor-source-filter-error" role="alert">发布目标读取失败：{publishBindingsError}</span>}
+              <p
+                className={pollStatus ? `monitor-overview-status ${pollStatus.tone}` : undefined}
+                title={pollStatus?.message}
+                role={pollStatus ? (pollStatus.tone === 'error' ? 'alert' : 'status') : undefined}
+                aria-live={pollStatus ? 'polite' : undefined}
+              >{pollStatus?.message || '频道平台类型由探测结果识别；设置在保存后由 daemons 域直接读取。'}</p>
+            </div>
           </Panel>
 
           {loading ? (
             <Panel className="monitor-list-state" role="status">正在读取频道监控源…</Panel>
-          ) : channels.length ? (
+          ) : filteredChannels.length ? (
             <section className="monitor-source-list" aria-label="已登记的频道监控源">
-              {channels.map(channel => {
+              {filteredChannels.map(channel => {
                 const enabled = asBool(channel.enabled, true);
                 const busy = busyIds.has(channel.channel_id);
                 const videoPanel = videoPanels[channel.channel_id];
+                const channelTargets = targetsByChannel.get(channel.channel_id) || [];
                 const videoCount = videoPanel?.loaded ? ` · ${videoPanel.items.length}` : '';
                 const title = channel.channel_name || channel.channel_id || channel.channel_url || '未命名频道';
                 return (
@@ -695,6 +941,11 @@ export default function MonitorPage() {
                     identity={channel.channel_url}
                     status={busy ? '处理中' : enabled ? '监控中' : '已停用'}
                     statusTone={busy ? 'warning' : enabled ? 'success' : 'neutral'}
+                    statusAside={(asBool(channel.needs_cookie) || asBool(channel.include_videos, true) || asBool(channel.include_shorts)) && <div className="monitor-source-status-tags" aria-label="频道采集类型">
+                      {asBool(channel.needs_cookie) && <Badge tone="warning">需要登录态</Badge>}
+                      {asBool(channel.include_videos, true) && <Badge>普通视频</Badge>}
+                      {asBool(channel.include_shorts) && <Badge>短视频</Badge>}
+                    </div>}
                     facts={[
                       { label: '频道 ID', value: channel.channel_id || '—' },
                       { label: '轮询间隔', value: `${channel.poll_interval || 3600} 秒` },
@@ -708,6 +959,20 @@ export default function MonitorPage() {
                       { id: 'videos', label: `${videoPanel?.open ? '收起' : '查看'}视频${videoCount}`, onClick: () => toggleDiscoveredVideos(channel), expanded: !!videoPanel?.open, controls: `discovered-videos-${encodeURIComponent(channel.channel_id)}` },
                       { id: 'remove', label: '移除', variant: 'danger', onClick: () => setRemoveTarget(channel), disabled: busy },
                     ]}
+                    footerContent={<div className="monitor-publish-targets monitor-publish-targets-footer" aria-label="发布目标">
+                      <span className="monitor-publish-targets-label">发布目标</span>
+                      {publishDataPending
+                        ? <span className="monitor-session-account">读取中…</span>
+                        : publishBindingsError
+                          ? <span className="monitor-session-account">读取失败</span>
+                          : channelTargets.length
+                            ? channelTargets.map(target => (
+                              <span className="monitor-publish-target-chip" key={target.connection_id} title={target.connection_id}>
+                                <Badge>{publishTargetLabel(target.connection_id)}</Badge>
+                              </span>
+                            ))
+                            : <Badge tone="neutral">未绑定</Badge>}
+                    </div>}
                     expandedContent={videoPanel?.open && (
                       <section className="monitor-discovered-videos" id={`discovered-videos-${encodeURIComponent(channel.channel_id)}`} aria-label={`${title}发现的视频`}>
                         <header className="monitor-discovered-videos-heading">
@@ -724,7 +989,13 @@ export default function MonitorPage() {
                         ) : videoPanel.items?.length ? (
                           <div className="monitor-video-grid">
                             {videoPanel.items.map((video, index) => (
-                              <DiscoveredVideo key={videoField(video, 'video_id') || videoField(video, 'url') || video.id || index} video={video} />
+                              <DiscoveredVideo
+                                key={videoField(video, 'video_id') || videoField(video, 'url') || video.id || index}
+                                video={video}
+                                job={findExistingVideoJob(jobs, video)}
+                                jobsStatus={jobsStatus}
+                                onCreateTask={createTaskForVideo}
+                              />
                             ))}
                           </div>
                         ) : (
@@ -733,16 +1004,15 @@ export default function MonitorPage() {
                       </section>
                     )}
                   >
-                    <div className="monitor-source-tags">
-                      {asBool(channel.needs_cookie) && <Badge tone="warning">需要登录态</Badge>}
-                      {asBool(channel.include_videos, true) && <Badge>普通视频</Badge>}
-                      {asBool(channel.include_shorts) && <Badge>短视频</Badge>}
-                      {channel.cookie_account && <span className="monitor-session-account">已指定采集登录态账号</span>}
-                    </div>
+                    {channel.cookie_account && <div className="monitor-source-tags"><span className="monitor-session-account">已指定采集登录态账号</span></div>}
                   </MonitorSourceCard>
                 );
               })}
             </section>
+          ) : channels.length ? (
+            <Panel className="monitor-empty-panel">
+              <EmptyState title="没有匹配的监控源">当前筛选条件下没有符合条件的频道。</EmptyState>
+            </Panel>
           ) : (
             <Panel className="monitor-empty-panel">
               <EmptyState title="还没有登记频道">添加频道后，daemons 域会按频道的监控规则发现新视频。</EmptyState>
@@ -784,17 +1054,45 @@ export default function MonitorPage() {
             pipelineCatalogError={taskCatalogError}
             onChange={setDraft}
             editing={dialog.mode === 'edit'}
+            showPublishTargets={dialog.mode === 'edit' || !!probe?.probe_id}
             channelPlatform={dialog.channel?.platform || probe?.platform || ''}
             sessionAccounts={sessionAccounts}
             sessionAccountsLoading={sessionAccountsLoading}
             sessionAccountsError={sessionAccountsError}
+            publishAccounts={dialog.mode === 'edit' ? sessionAccounts : taskCatalog?.accounts || []}
+            publishAccountsLoading={dialog.mode === 'edit' ? sessionAccountsLoading : taskCatalogLoading}
+            publishAccountsError={dialog.mode === 'edit' ? sessionAccountsError : taskCatalog?.accounts_error || (!taskCatalog ? taskCatalogError : '')}
             publishTargets={publishTargets}
             onPublishTargetsChange={setPublishTargets}
-            publishTargetsLoading={publishTargetsLoading}
-            publishTargetsError={publishTargetsError}
+            publishTargetsLoading={dialog.mode === 'edit' && publishTargetsLoading}
+            publishTargetsError={dialog.mode === 'edit' ? publishTargetsError : ''}
+            domainOptions={domainOptions}
           />}
           {formError && <p className="monitor-form-error" role="alert">{formError}</p>}
         </form>}
+      </Modal>
+
+      <Modal
+        open={!!videoTaskDialog}
+        onClose={() => setVideoTaskDialog(null)}
+        title="创建视频任务"
+      >
+        {videoTaskLoading && <p className="muted" role="status">正在读取可用管线和发布账号…</p>}
+        {videoTaskError && <p className="error-text" role="alert">任务创建数据读取失败：{videoTaskError}</p>}
+        {publishersAvailable && videoTaskCatalog?.accounts_error && <p className="muted" role="status">发布账号暂不可用：{videoTaskCatalog.accounts_error}</p>}
+        {videoTaskCatalog && <div className="monitor-video-task-modal-content">
+          <TaskCreatePanel
+            showPublishTargets={publishersAvailable}
+            onProbeSource={probeTaskSource}
+            key={videoTaskDialog?.generation}
+            pipelines={videoTaskCatalog.pipelines || []}
+            pipelineRegistry={videoTaskCatalog.pipeline_registry}
+            accounts={videoTaskCatalog.accounts || []}
+            onSubmit={submitVideoTask}
+            onCreated={recordCreatedVideoTask}
+            initialVideoUrl={safeVideoUrl(videoField(videoTaskDialog?.video, 'url'))}
+          />
+        </div>}
       </Modal>
 
       <ConfirmDialog

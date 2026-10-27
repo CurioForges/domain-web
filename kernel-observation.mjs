@@ -1,27 +1,36 @@
 import {SseChannel} from './sse-channel.mjs';
 // Web presentation of native SDK facilities; no HTTP upstream or IPC implementation.
 export class KernelObservation {
-  constructor(domain) {
+  constructor(domain, { getDomainSnapshot = () => domain.runtime.query() } = {}) {
     this.domain=domain;this.channel=new SseChannel('kernel-sdk-log-stream connected');
+    this.getDomainSnapshot=getDomainSnapshot;
+    this.auditInstanceId=null;this.auditAttemptInstanceId=null;this.auditAttemptAt=0;this.auditError=null;
     domain.onLog(record=>this.publish(record));
   }
   publish(record) {
     this.channel.publish('',record);
   }
   async state() {
-    const snapshot=await this.domain.runtime.query();
+    const snapshot=await this.getDomainSnapshot();
+    if(!snapshot||!Array.isArray(snapshot.domains))return {invocations:this.audit||[],domains:[],engines:null,error:'尚未收到内核域状态快照',checked_at:Date.now()/1000};
     const engines=snapshot.domains.find(d=>d.domain_id==='engines');
-    let engineState=null,error=null;
-    if(engines&&String(engines.status).toLowerCase()==='active'){
-      try{engineState=(await this.domain.request('engines.ping','Ephemeral',{}, {},{timeout:3})).data;}
-      catch(failure){error=failure.message;}
+    const engineActive=String(engines?.status).toLowerCase()==='active';
+    const now=Date.now();
+    if(engineActive&&(this.auditAttemptInstanceId!==engines.instance_id||!this.auditAttemptAt||now-this.auditAttemptAt>15000)){
+      this.auditAttemptInstanceId=engines.instance_id;
+      this.auditAttemptAt=now;
+      try{
+        this.audit=(await this.domain.request('engines.inspect','Ephemeral',{}, {log_state:true},{timeout:3})).data.invocations;
+        this.auditAt=now;
+        this.auditInstanceId=engines.instance_id;
+        this.auditError=null;
+      }catch(failure){this.auditError=failure.message;}
     }
-    if(engineState&&(!this.auditAt||this.auditActive!==engineState.active_calls||(engineState.active_calls>0&&Date.now()-this.auditAt>15000))){
-      try{this.audit=(await this.domain.request('engines.inspect','Ephemeral',{}, {log_state:true},{timeout:3})).data.invocations;this.auditAt=Date.now();}
-      catch(failure){error=failure.message;}
-    }
-    if(engineState)this.auditActive=engineState.active_calls;
-    return {invocations:this.audit||[],domains:snapshot.domains.map(d=>({domain_id:d.domain_id,status:d.status,instance_id:d.instance_id})),engines:engineState,error,checked_at:engineState?.checked_at??Date.now()/1000};
+    if(!engineActive)this.auditError=null;
+    const invocations=this.audit||[];
+    const executions=invocations.filter(item=>['queued','running'].includes(String(item.status).toLowerCase()));
+    const engineState=engineActive?{active_calls:executions.length,executions}:null;
+    return {invocations,domains:snapshot.domains.map(d=>({domain_id:d.domain_id,status:d.status,instance_id:d.instance_id})),engines:engineState,error:this.auditError,checked_at:now/1000};
   }
   async history(searchParams) {
     if([...searchParams.keys()].some(key=>!['limit','before_id'].includes(key)))throw Object.assign(new Error('日志端点只支持 limit 和 before_id；筛选在已载入记录内执行'),{httpStatus:400});

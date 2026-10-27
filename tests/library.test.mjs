@@ -12,13 +12,13 @@ test('public library renders supplied asset data without showcase fixtures',asyn
   const UI=module.exports;
   const render=(Component,props)=>renderToStaticMarkup(React.createElement(Component,props));
   const primitives=UI.componentCatalog.flatMap(([, ,names])=>names);
-  assert.equal(primitives.length,34);assert.equal(new Set(primitives).size,34);
+  assert.equal(primitives.length,36);assert.equal(new Set(primitives).size,36);
   assert.equal(UI.assetCatalog.length,8);
-  for(const name of [...primitives,...UI.assetCatalog,'Icon','AtelierShell','AtelierSidebar','AtelierBrand','WebConnectionStatus','RuntimeNavigation','MediaAssetLibrary','MediaAssetDetail'])assert.equal(typeof UI[name],'function',name);
+  for(const name of [...primitives,...UI.assetCatalog,'Icon','AtelierShell','AtelierSidebar','AtelierBrand','WebConnectionStatus','RuntimeNavigation','MaintenanceObservations','MediaAssetLibrary','MediaAssetDetail'])assert.equal(typeof UI[name],'function',name);
   const noop=()=>{};
   const props={
     AppShell:{children:'正文'},SidebarNav:{items:[{id:'home',label:'工作台'}],active:'home',onChange:noop},PageHeader:{title:'业务页'},Panel:{children:'内容'},Toolbar:{children:'操作'},SplitPane:{children:'内容'},
-    Button:{children:'业务操作',className:'custom'},Input:{value:'真实输入',readOnly:true},Textarea:{value:'文本',readOnly:true},NumberInput:{value:4,readOnly:true},Select:{options:['中文']},ComboBox:{options:['模型']},Switch:{checked:true,label:'启用',onChange:noop},Checkbox:{label:'选择'},Field:{label:'名称',children:React.createElement(UI.Input)},FileUpload:{label:'选择业务文件',help:'自定义文件说明'},
+    Button:{children:'业务操作',className:'custom'},Input:{value:'真实输入',readOnly:true},Textarea:{value:'文本',readOnly:true},NumberInput:{value:4,readOnly:true},Select:{options:['中文']},ComboBox:{options:['模型']},Switch:{checked:true,label:'启用',onChange:noop},Checkbox:{label:'选择'},Radio:{label:'单选'},DropdownMenu:{children:'操作',items:[{value:'refresh',label:'刷新'}]},Field:{label:'名称',children:React.createElement(UI.Input)},FileUpload:{label:'选择业务文件',help:'自定义文件说明'},
     DataTable:{columns:[{key:'name',label:'名称'}],rows:[{id:'row',name:'业务数据'}]},ListCard:{title:'列表项'},Badge:{children:'正常'},Metric:{label:'任务数',value:7},Progress:{value:42},Pagination:{page:1,total:2,onChange:noop},DetailList:{items:[['字段','数值']]},Thumbnail:{label:'缩略图'},
     Modal:{open:false,onClose:noop,title:'业务弹窗'},Drawer:{open:false,onClose:noop,title:'业务抽屉'},ConfirmDialog:{open:false,onClose:noop,onConfirm:noop,title:'确认业务操作'},Toast:{message:'操作结果',onClose:noop},Tooltip:{text:'说明',children:'内容'},EmptyState:{title:'空态'},LoadingState:{},
     Tabs:{items:['一','二'],value:'一',onChange:noop},FilterBar:{items:['全部'],value:'全部',onChange:noop},Accordion:{title:'展开说明',children:'正文'},
@@ -46,7 +46,7 @@ test('public library renders supplied asset data without showcase fixtures',asyn
     {domain_id:'task',is_process:true,status:'active',ready:false,runtime:'Python',routes:[]},
     {domain_id:'web_ui',is_process:false,status:'active',ready:true,routes:[]},
   ],total_events:123,invalid_count:2},error:'连接暂时中断'});
-  for(const text of ['域装配','1 / 2 进程域就绪','engines','启动失败','1 个路由','123','2','保留上次快照'])assert.ok(assembly.includes(text),text);
+  for(const text of ['域装配','1 / 2 进程域就绪','engines','未就绪','1 个路由','123','2','保留上次快照'])assert.ok(assembly.includes(text),text);
   assert.ok(!assembly.includes('<b>web_ui</b>'));
   assert.ok(render(UI.DomainAssemblyPanel,{}).includes('正在读取内核状态'));
 });

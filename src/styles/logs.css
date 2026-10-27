@@ -43,13 +43,14 @@
   gap:12px;
   padding:20px 20px 14px
 }
-.log-filters>label{
+.log-filters>.field{
   font-size:var(--text-small);
   display:flex;
   flex-direction:column;
   gap:6px;
   color:var(--muted)
 }
+.log-filters .field>label{font-weight:400}
 .log-filters .input{
   font-size:var(--text-small)
 }
@@ -260,7 +261,7 @@
 
 /* Formal logs page: shared typography, spacing and surfaces. Card styles stay in log-card.css. */
 .log-console--workspace .log-filters{padding:var(--space-4) var(--space-5);gap:var(--space-3);border-top:1px solid var(--line);background:var(--surface)}
-.log-console--workspace .log-filters>label{gap:var(--space-2);font-size:var(--text-small)}
+.log-console--workspace .log-filters>.field{gap:var(--space-2);font-size:var(--text-small)}
 .log-console--workspace .log-filters .input,.log-console--workspace .log-filters select{font-size:var(--text-body)}
 .log-console--workspace .log-meta{padding:0 var(--space-5) var(--space-4);gap:var(--space-4);flex-wrap:wrap;border-bottom:1px solid var(--line);background:var(--surface)}
 .log-console--workspace .log-meta strong{font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums}

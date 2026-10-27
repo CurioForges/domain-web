@@ -1,4 +1,4 @@
-.settings-card-stack{display:flex;flex-direction:column;gap:16px;padding-bottom:48px}
+.settings-card-stack{display:flex;flex-direction:column;gap:16px;padding-bottom:0}
 .settings-panel{padding:24px;min-width:0}
 .settings-panel-heading{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:20px}
 .settings-panel-heading small{font:var(--text-small) var(--mono);color:var(--muted)}
@@ -13,7 +13,7 @@
 .settings-alert,.settings-notice{padding:10px 13px;border-radius:6px;margin:0 0 14px;font-size:var(--text-small)}
 .settings-alert{color:var(--danger);background:color-mix(in srgb,var(--danger) 8%,var(--surface))}
 .settings-notice{color:var(--accent);background:var(--accent-soft)}
-.settings-empty{min-height:180px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:9px;color:var(--muted);margin-bottom:30px}
+.settings-empty{min-height:180px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:9px;color:var(--muted);margin-bottom:0}
 .settings-empty h2{font-size:17px;font-weight:500;color:var(--ink)}
 .settings-empty p{font-size:var(--text-small)}
 @media(max-width:800px){.settings-panel{padding:18px}}

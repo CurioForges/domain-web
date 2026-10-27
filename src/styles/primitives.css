@@ -144,6 +144,21 @@
   line-height:1.6;
   min-height:36px
 }
+.control-button{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.choice-input{accent-color:var(--accent);flex:none}
+.choice-control{position:relative;min-width:0;width:100%}
+.choice-native{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden}
+.choice-trigger{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;cursor:pointer}
+.choice-trigger>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.choice-trigger svg,.combobox-toggle svg{transform:rotate(90deg);width:14px;height:14px}
+.combobox>.input{padding-right:38px}
+.combobox-toggle{position:absolute;right:1px;top:1px;bottom:1px;width:34px;display:flex;align-items:center;justify-content:center;border:0;border-radius:0 5px 5px 0;background:transparent;color:var(--muted);cursor:pointer}
+.ui-popup{position:fixed;z-index:1000;overflow-y:auto;overscroll-behavior:contain;padding:4px;border:1px solid var(--line);border-radius:var(--radius-sm,5px);background:var(--surface);color:var(--ink);box-shadow:0 6px 18px #0002;font:var(--text-small)/1.6 var(--font)}
+.ui-popup-option{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px;border-radius:3px;cursor:pointer;overflow-wrap:anywhere;text-align:left}
+.ui-popup-option.active,.ui-popup-option[aria-selected="true"],button.ui-popup-option:hover,button.ui-popup-option:focus-visible{background:var(--accent-soft);color:var(--accent)}
+.ui-popup-option[aria-disabled="true"]{opacity:.45;cursor:not-allowed}
+.ui-popup-option.danger{color:var(--danger)}
+.ui-popup-empty{padding:8px;color:var(--muted)}
 textarea.input{
   resize:vertical;
   min-height:75px
@@ -153,7 +168,7 @@ textarea.input{
   flex-direction:column;
   gap:7px
 }
-.field>label{
+.field>label,.field>.field-label{
   font-size:var(--text-small);
   font-weight:500
 }
@@ -568,13 +583,20 @@ textarea.input{
   display:flex;
   align-items:center;
   justify-content:space-between;
-  padding:19px 24px;
+  min-height:48px;
+  gap:12px;
+  padding:8px 8px 8px 20px;
   border-bottom:1px solid var(--line)
 }
 .dialog-head h2{
   font-size:16px;
-  font-weight:500
+  font-weight:500;
+  line-height:1.5;
+  min-width:0;
+  overflow-wrap:anywhere
 }
+.dialog-head>.btn.icon{flex:none;width:32px;height:32px;min-height:32px;padding:6px}
+.dialog-head>.btn.icon:hover{transform:none}
 .dialog-body{
   padding:24px;
   font-size:var(--text-small);
@@ -776,7 +798,7 @@ textarea.input{
   padding:20px
 }
 .dialog-head{
-  padding:16px 20px
+  padding:8px 8px 8px 16px
 }
 .dialog-head h2{
   font-size:14px

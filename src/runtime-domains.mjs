@@ -1,38 +1,48 @@
-let cachedDomains = null;
-let cachedUntil = 0;
-let pending = null;
 const runtimeAvailabilityListeners = new Set();
-const trackedDomainIds = new Set(['daemons', 'engines', 'publishers']);
-let runtimeAvailability = { inactiveDomains: [] };
-let runtimeWatchStarted = false;
+const trackedDomainIds = new Set(['daemons', 'engines', 'pipelines', 'publishers', 'scheduler']);
 
-function publishRuntimeAvailability(domains) {
+let latestSnapshot = null;
+let runtimeAvailability = {
+  initialized: false,
+  streamId: null,
+  revision: null,
+  domains: [],
+  inactiveDomains: [],
+};
+
+function publishSnapshot(snapshot) {
+  const domains = snapshot.domains.map(domain => ({ ...domain }));
+  const states = new Map(domains.map(domain => [domain.domain_id, domain]));
   const inactiveDomains = [...trackedDomainIds]
-    .filter(domainId => !isDomainActive(domains, domainId))
+    .filter(domainId => String(states.get(domainId)?.status || '').toLowerCase() !== 'active')
     .sort();
-  if (inactiveDomains.length === runtimeAvailability.inactiveDomains.length
-    && inactiveDomains.every((domainId, index) => domainId === runtimeAvailability.inactiveDomains[index])) return;
-  runtimeAvailability = { inactiveDomains };
+
+  latestSnapshot = {
+    stream_id: snapshot.stream_id,
+    revision: snapshot.revision,
+    domains,
+  };
+  runtimeAvailability = {
+    initialized: true,
+    streamId: snapshot.stream_id,
+    revision: snapshot.revision,
+    domains,
+    inactiveDomains,
+  };
   for (const listener of runtimeAvailabilityListeners) listener();
 }
 
-/** Share the lightweight-in-practice runtime snapshot across the shell and a page entered at the same time. */
-export function readRuntimeDomains() {
-  if (pending) return pending;
-  if (cachedDomains && Date.now() < cachedUntil) return Promise.resolve(cachedDomains);
-  pending = fetch('/api/assembly').then(async response => {
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    if (!Array.isArray(data.domains)) throw new Error('运行域清单格式无效');
-    cachedDomains = data.domains;
-    cachedUntil = Date.now() + 1500;
-    return cachedDomains;
-  }).finally(() => { pending = null; });
-  return pending;
-}
+/** Accept a complete Kernel observer mirror; transition records are intentionally not used for state. */
+export function acceptRuntimeSnapshot(value) {
+  if (!value || typeof value.stream_id !== 'string' || !value.stream_id
+    || !Number.isFinite(value.revision) || !Array.isArray(value.domains)
+    || value.domains.some(domain => !domain || typeof domain.domain_id !== 'string' || typeof domain.status !== 'string')) {
+    return false;
+  }
 
-export function isDomainActive(domains, domainId) {
-  return (domains || []).some(item => item.domain_id === domainId && String(item.status).toLowerCase() === 'active');
+  if (latestSnapshot?.stream_id === value.stream_id && value.revision <= latestSnapshot.revision) return false;
+  publishSnapshot(value);
+  return true;
 }
 
 export function subscribeRuntimeAvailability(listener) {
@@ -44,7 +54,7 @@ export function getRuntimeAvailability() {
   return runtimeAvailability;
 }
 
-/** Track settings owners so a registered card is hidden only after the owner is confirmed offline. */
+/** Settings schemas may introduce new owners after the initial Kernel snapshot. */
 export function trackRuntimeDomains(domainIds) {
   let changed = false;
   for (const value of domainIds || []) {
@@ -53,29 +63,16 @@ export function trackRuntimeDomains(domainIds) {
     trackedDomainIds.add(domainId);
     changed = true;
   }
-  if (changed && cachedDomains) publishRuntimeAvailability(cachedDomains);
+  if (!changed || !latestSnapshot) return;
+
+  const states = new Map(latestSnapshot.domains.map(domain => [domain.domain_id, domain]));
+  const inactiveDomains = [...trackedDomainIds]
+    .filter(domainId => String(states.get(domainId)?.status || '').toLowerCase() !== 'active')
+    .sort();
+  runtimeAvailability = { ...runtimeAvailability, inactiveDomains };
+  for (const listener of runtimeAvailabilityListeners) listener();
 }
 
-/**
- * Keep domain availability across route remounts. UI starts optimistically
- * visible; the delayed first snapshot and later polls notify only when the
- * offline-domain set changes. Failed snapshots retain last-known state.
- */
-export function watchRuntimeAvailability() {
-  if (runtimeWatchStarted) return;
-  runtimeWatchStarted = true;
-
-  const refresh = async () => {
-    try {
-      const domains = await readRuntimeDomains();
-      publishRuntimeAvailability(domains);
-    } catch {
-      // An unavailable snapshot is not proof that daemons has stopped.
-    }
-  };
-
-  setTimeout(() => {
-    void refresh();
-    setInterval(refresh, 5000);
-  }, 1500);
+export function isDomainActive(domains, domainId) {
+  return (domains || []).some(item => item.domain_id === domainId && String(item.status).toLowerCase() === 'active');
 }

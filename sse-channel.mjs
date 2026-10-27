@@ -4,7 +4,7 @@ const HEADERS={'Content-Type':'text/event-stream; charset=utf-8','Cache-Control'
 export function eventTopics(params){
   if([...params.keys()].some(key=>key!=='topics'))throw Object.assign(new Error('事件流仅支持 topics 参数'),{httpStatus:400});
   const topics=new Set((params.get('topics')||'').split(',').filter(Boolean));
-  if([...topics].some(topic=>!['receipt','business'].includes(topic)))throw Object.assign(new Error('不支持的事件订阅'),{httpStatus:400});
+  if([...topics].some(topic=>!['receipt','business','runtime'].includes(topic)))throw Object.assign(new Error('不支持的事件订阅'),{httpStatus:400});
   return topics;
 }
 export class SseChannel {

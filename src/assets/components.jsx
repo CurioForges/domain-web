@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {Badge,Button,DetailList,EmptyState,FilterBar,Icon,Modal,Panel} from '../ui';
+import {Badge,Button,DetailList,EmptyState,FilterBar,Icon,Modal,Panel,Select} from '../ui';
 
 /** Presentation models are supplied by the page; API records and file authorization belong to it. */
 function AssetImage({src,alt,children}){
@@ -7,7 +7,7 @@ function AssetImage({src,alt,children}){
 }
 
 export function AssetCard({asset,onOpen,onSelect,selected=false}){
-  return <article className={`asset-card ${selected?'selected':''}`}><button className="asset-image" aria-label={`预览${asset.name}`} onClick={()=>onOpen?.(asset)}><AssetImage src={asset.thumbnail} alt={asset.name}/><span className="art-corner">{asset.id}</span></button><div className="asset-info"><div className="asset-meta"><span>{asset.type}</span><span>{asset.version}</span></div><h3>{asset.name}</h3><p>{asset.description}</p><div className="asset-bottom">{asset.status&&<Badge>{asset.status}</Badge>}{onSelect&&<button className="asset-select" aria-label={`选择${asset.name}`} aria-pressed={selected} onClick={()=>onSelect(asset)}><Icon name={selected?'check':'plus'} size={17}/></button>}</div></div></article>;
+  return <article className={`asset-card ${selected?'selected':''}`}><Button variant="plain" className="asset-image" aria-label={`预览${asset.name}`} onClick={()=>onOpen?.(asset)}><AssetImage src={asset.thumbnail} alt={asset.name}/><span className="art-corner">{asset.id}</span></Button><div className="asset-info"><div className="asset-meta"><span>{asset.type}</span><span>{asset.version}</span></div><h3>{asset.name}</h3><p>{asset.description}</p><div className="asset-bottom">{asset.status&&<Badge>{asset.status}</Badge>}{onSelect&&<Button variant="plain" className="asset-select" aria-label={`选择${asset.name}`} aria-pressed={selected} onClick={()=>onSelect(asset)}><Icon name={selected?'check':'plus'} size={17}/></Button>}</div></div></article>;
 }
 
 export function AssetPreviewer({asset,onClose}){
@@ -27,7 +27,7 @@ export function ReferenceGallery({items=[],onSelect}){
   const [selected,setSelected]=useState(null);
   const active=items.find(item=>item.id===selected)||items[0];
   if(!active)return <EmptyState title="暂无参考图">添加参考素材后会显示在这里。</EmptyState>;
-  return <div><div className="reference-main"><AssetImage src={active.src} alt={active.label}/><Badge>{active.label}</Badge></div><div className="reference-thumbs">{items.map(item=><button key={item.id} aria-pressed={item.id===active.id} className={item.id===active.id?'active':''} onClick={()=>{setSelected(item.id);onSelect?.(item);}}><AssetImage src={item.src} alt={item.label}/><span>{item.label}</span></button>)}</div></div>;
+  return <div><div className="reference-main"><AssetImage src={active.src} alt={active.label}/><Badge>{active.label}</Badge></div><div className="reference-thumbs">{items.map(item=><Button variant="plain" key={item.id} aria-pressed={item.id===active.id} className={item.id===active.id?'active':''} onClick={()=>{setSelected(item.id);onSelect?.(item);}}><AssetImage src={item.src} alt={item.label}/><span>{item.label}</span></Button>)}</div></div>;
 }
 
 export function VoiceCard({name,description,src,status}){
@@ -38,12 +38,12 @@ export function AssetPicker({items=[],selected=[],onChange}){
   const [type,setType]=useState('全部');const types=['全部',...new Set(items.map(a=>a.type))];
   const currentType=types.includes(type)?type:'全部';
   const visible=items.filter(a=>currentType==='全部'||a.type===currentType);
-  return <div><FilterBar items={types} value={type} onChange={setType}/><div className="picker-list">{visible.map(a=><button key={a.id} aria-pressed={selected.includes(a.id)} className={selected.includes(a.id)?'selected':''} onClick={()=>onChange(selected.includes(a.id)?selected.filter(id=>id!==a.id):[...selected,a.id])}><span className="picker-thumb"><AssetImage src={a.thumbnail} alt={a.name}/></span><span><b>{a.name}</b><small>{a.id} · {a.type}</small></span><span className="select-box">{selected.includes(a.id)&&<Icon name="check" size={14}/>}</span></button>)}</div>{!visible.length&&<p className="muted">暂无可选资产</p>}<small className="muted">已选 {selected.length} 项</small></div>;
+  return <div><FilterBar items={types} value={type} onChange={setType}/><div className="picker-list">{visible.map(a=><Button variant="plain" key={a.id} aria-pressed={selected.includes(a.id)} className={selected.includes(a.id)?'selected':''} onClick={()=>onChange(selected.includes(a.id)?selected.filter(id=>id!==a.id):[...selected,a.id])}><span className="picker-thumb"><AssetImage src={a.thumbnail} alt={a.name}/></span><span><b>{a.name}</b><small>{a.id} · {a.type}</small></span><span className="select-box">{selected.includes(a.id)&&<Icon name="check" size={14}/>}</span></Button>)}</div>{!visible.length&&<p className="muted">暂无可选资产</p>}<small className="muted">已选 {selected.length} 项</small></div>;
 }
 
 export function VersionCompare({versions=[],currentId,onAdopt}){
   const [leftId,setLeftId]=useState(null);
   const current=versions.find(v=>v.id===currentId);const left=versions.find(v=>v.id===leftId)||versions.find(v=>v.id!==currentId)||current;
   if(!current||!left)return <EmptyState title="暂无可对比版本">选择当前版本后进行比较。</EmptyState>;
-  return <div className="version-compare"><div className="compare-grid">{[left,current].map((version,i)=><div key={i}><div className="compare-art"><AssetImage src={version.src} alt={version.label}/><span>{version.label}</span></div><div className="row"><b>{i?'当前版本':'比较版本'}</b></div></div>)}</div><div className="row wrap"><label>比较版本 <select className="input inline" value={left.id} onChange={e=>setLeftId(e.target.value)}>{versions.map(v=><option key={v.id} value={v.id}>{v.label}</option>)}</select></label><Button disabled={!onAdopt||left.id===currentId} icon="check" onClick={()=>onAdopt(left.id)}>采用 {left.label}</Button></div></div>;
+  return <div className="version-compare"><div className="compare-grid">{[left,current].map((version,i)=><div key={i}><div className="compare-art"><AssetImage src={version.src} alt={version.label}/><span>{version.label}</span></div><div className="row"><b>{i?'当前版本':'比较版本'}</b></div></div>)}</div><div className="row wrap"><label>比较版本 <Select className="inline" value={left.id} onChange={e=>setLeftId(e.target.value)} options={versions.map(v=>({value:v.id,label:v.label}))}/></label><Button disabled={!onAdopt||left.id===currentId} icon="check" onClick={()=>onAdopt(left.id)}>采用 {left.label}</Button></div></div>;
 }

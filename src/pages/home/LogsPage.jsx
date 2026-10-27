@@ -6,6 +6,7 @@ import {
   DetailList,
   Drawer,
   Icon,
+  Field,
   Input,
   LogCard,
   PageHeading,
@@ -328,25 +329,25 @@ export default function LogsPage() {
 
       <Panel className="log-filter-panel log-console--workspace">
         <div className="log-filters">
-          <label>来源域
+          <Field label="来源域">
             <Select value={source} onChange={event => { setSource(event.target.value); setComponent(''); }} options={[
               { value: '', label: '全部来源' },
               ...sources.map(value => ({ value, label: value === 'unknown' ? '未知（旧日志）' : value })),
             ]} />
-          </label>
-          <label>级别
+          </Field>
+          <Field label="级别">
             <Select value={level} onChange={event => setLevel(event.target.value)} options={[
               { value: '', label: '全部级别' }, 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL',
             ]} />
-          </label>
-          <label>组件
+          </Field>
+          <Field label="组件">
             <Select value={component} onChange={event => setComponent(event.target.value)} options={[
               { value: '', label: '全部组件' }, ...components,
             ]} />
-          </label>
-          <label className="log-search">关键词
+          </Field>
+          <Field className="log-search" label="关键词">
             <Input aria-label="搜索日志关键词" placeholder="消息、阶段或组件" value={query} onChange={event => setQuery(event.target.value)} />
-          </label>
+          </Field>
         </div>
         <div className="log-meta">
           <span>{cards.length} 条匹配 · 缓存 {rows.length} 条{paused ? ` · 已暂停（${pending} 条待显示）` : ''}</span>

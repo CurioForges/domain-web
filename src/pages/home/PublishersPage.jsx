@@ -1,3 +1,4 @@
+import {PublishExecutionProgress} from '../../composites/PublishExecutionProgress.jsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AtelierShell,
@@ -12,6 +13,8 @@ import {
   Modal,
   PageHeading,
   Panel,
+  PublishUploadProgress,
+  PublishTaskEvidence,
   RuntimeNavigation,
   Select,
 } from '../../library';
@@ -19,8 +22,9 @@ import { PublishAccountCard } from '../../composites/PublishAccountCard';
 import { PublishTaskCard } from '../../composites/PublishTaskCard';
 import { invokePublisherHandler } from '../../api/publishers.mjs';
 import { publisherLoginState, publisherText } from '../../publishers-view.mjs';
-import { getRuntimeAvailability, subscribeRuntimeAvailability, watchRuntimeAvailability } from '../../runtime-domains.mjs';
+import { getRuntimeAvailability, subscribeRuntimeAvailability } from '../../runtime-domains.mjs';
 import '../../styles/publishers.css';
+import {publishAccountAnchor} from '../../publisher-links.mjs';
 
 const TASK_KINDS=[
   {value:'',label:'全部任务'},
@@ -61,8 +65,10 @@ function redact(value){
   return value;
 }
 
-function TaskDetails({task}){
+function TaskDetails({task,onRetry,busy}){
   if(!task)return null;
+  const {upload,...stepProgress}=task.progress||{};
+  const hasStepProgress=Object.keys(stepProgress).length>0;
   const fields=[
     ['任务 ID',task.task_id],
     ['任务类型',task.kind],
@@ -79,7 +85,10 @@ function TaskDetails({task}){
   return <div className="publish-task-detail">
     <dl className="publish-task-detail-grid">{fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{String(value)}</dd></div>)}</dl>
     {task.message&&<section><h3>执行说明</h3><p>{publisherText(task.message)}</p></section>}
-    {task.progress&&<section><h3>步骤进度</h3><pre>{JSON.stringify(task.progress,null,2)}</pre></section>}
+    {task.kind==='publish'&&<PublishExecutionProgress progress={task.progress} detailed/>}
+    {hasStepProgress&&<section><h3>步骤进度</h3><pre>{JSON.stringify(stepProgress,null,2)}</pre></section>}
+    {upload&&<section><h3>平台上传观测</h3><PublishUploadProgress upload={upload} detailed waitingForUpload={task.progress?.waiting_for_upload===true}/> </section>}
+    <PublishTaskEvidence key={task.task_id} task={task} onRetry={onRetry} busy={busy} onLoad={taskId=>invokePublisherHandler('task_evidence',{task_id:taskId})}/>
     {task.result!=null&&<section><h3>执行结果</h3><pre>{JSON.stringify(redact(task.result),null,2)}</pre></section>}
     {task.session_open!=null&&<p className="publish-session-state">{task.session_open?'本机会话窗口仍打开':'本机会话窗口已关闭'}</p>}
   </div>;
@@ -92,6 +101,8 @@ export default function PublishersPage(){
     getRuntimeAvailability,
   );
   const publishersAvailable=!runtimeAvailability.inactiveDomains.includes('publishers');
+  const [linkedAccountKey]=useState(()=>typeof window==='undefined'?'':new URLSearchParams(window.location.search).get('account_key')||'');
+  const linkedAccountScrolled=useRef(false);
   const [accounts,setAccounts]=useState([]);
   const [tasks,setTasks]=useState([]);
   const [accountsLoading,setAccountsLoading]=useState(true);
@@ -104,6 +115,8 @@ export default function PublishersPage(){
   const [actionErrors,setActionErrors]=useState({});
   const [busyAccount,setBusyAccount]=useState('');
   const [busyTask,setBusyTask]=useState('');
+  const retryInFlight=useRef(false);
+  const [retryError,setRetryError]=useState('');
   const [platforms,setPlatforms]=useState([]);
   const [platformsLoading,setPlatformsLoading]=useState(false);
   const [platformsError,setPlatformsError]=useState('');
@@ -128,7 +141,6 @@ export default function PublishersPage(){
   const addTaskRequest=useRef('');
   const handledAddAccountTask=useRef('');
 
-  useEffect(()=>{watchRuntimeAvailability();},[]);
   const loginPlatforms=platforms.filter(item=>item.capabilities?.login);
   const addAccountTaskId=addAccountTask?.task_id||addAccountTask?.id||'';
   const liveAddAccountTask=addAccountTaskId
@@ -200,6 +212,15 @@ export default function PublishersPage(){
       addTaskRequest.current='';
     }
   },[]);
+
+  useEffect(()=>{
+    if(!linkedAccountKey||linkedAccountScrolled.current||!accounts.some(account=>account.key===linkedAccountKey))return;
+    const frame=requestAnimationFrame(()=>{
+      const element=document.getElementById(publishAccountAnchor(linkedAccountKey));
+      if(element){element.scrollIntoView({block:'center'});element.focus({preventScroll:true});linkedAccountScrolled.current=true;}
+    });
+    return()=>cancelAnimationFrame(frame);
+  },[accounts,linkedAccountKey]);
 
   const refreshAll=useCallback(async()=>{
     await Promise.all([refreshAccounts(),refreshTasks()]);
@@ -372,6 +393,22 @@ export default function PublishersPage(){
     }
   },[cancelTarget,refreshTasks]);
 
+  const retryPublish=useCallback(async task=>{
+    if(retryInFlight.current||task.retry?.allowed!==true)return;
+    retryInFlight.current=true;
+    setBusyTask(task.task_id);
+    setRetryError('');
+    try{
+      const next=await invokePublisherHandler('publish_retry',{task_id:task.task_id},'Durable');
+      if(!next?.task_id||next.kind!=='publish')throw new Error('重试接口未返回有效发布任务。');
+      setTasks(current=>[next,...current.filter(item=>item.task_id!==next.task_id)]);
+      setSelectedTask(next);
+      setNotice('已受理重试，正在跟踪新的发布任务。原任务及截图保留。');
+      await refreshTasks({quiet:true});
+    }catch(error){setRetryError(messageOf(error));}
+    finally{retryInFlight.current=false;setBusyTask('');}
+  },[refreshTasks]);
+
   const accountCounts=useMemo(()=>({
     total:accounts.length,
     loggedIn:accounts.filter(account=>publisherLoginState(account)==='valid').length,
@@ -393,6 +430,7 @@ export default function PublishersPage(){
     :null;
 
   return <AtelierShell workspace="工作空间" navigation={<RuntimeNavigation active="publishers"/>} activePage="publishers">
+    <div className="publishers-page">
     {!publishersAvailable
       ?<>
         <PageHeading title="发布管理" description="发布域当前未上线，此页面会在发布域恢复后自动显示。"/>
@@ -410,25 +448,24 @@ export default function PublishersPage(){
       </div>}
     />
 
-    {notice&&<div className="publishers-notice" role="status">{notice}<button type="button" aria-label="关闭提示" onClick={()=>setNotice('')}><Icon name="close" size={15}/></button></div>}
+    {notice&&<div className="publishers-notice" role="status">{notice}<Button variant="plain" aria-label="关闭提示" onClick={()=>setNotice('')}><Icon name="close" size={15}/></Button></div>}
 
     <section className="publishers-section" aria-labelledby="publishers-accounts-title">
-      <div className="publishers-section-heading">
-        <div><h2 id="publishers-accounts-title">发布账号</h2><p>账号登记和会话状态由发布域维护。</p></div>
-        <Badge>{accountHasSnapshot.current?accountCounts.total+' 个账号':'账号'}</Badge>
-      </div>
       <div className="publishers-overview">
-        <div><span>已登记</span><strong>{accountHasSnapshot.current?accountCounts.total:'—'}</strong></div>
-        <div><span>已登录</span><strong>{accountHasSnapshot.current?accountCounts.loggedIn:'—'}</strong></div>
-        <div><span>需要处理</span><strong>{accountHasSnapshot.current?accountCounts.needsAttention:'—'}</strong></div>
+        <div className="publishers-overview-heading"><h2 id="publishers-accounts-title">发布账号</h2></div>
+        <div className="publishers-overview-metric"><span>已登记</span><strong>{accountHasSnapshot.current?accountCounts.total:'—'}</strong></div>
+        <div className="publishers-overview-metric"><span>已登录</span><strong>{accountHasSnapshot.current?accountCounts.loggedIn:'—'}</strong></div>
+        <div className="publishers-overview-metric"><span>需要处理</span><strong>{accountHasSnapshot.current?accountCounts.needsAttention:'—'}</strong></div>
       </div>
       {accountsError&&<div className="publishers-alert" role="alert">账号读取失败：{accountsError}</div>}
+      {linkedAccountKey&&accountHasSnapshot.current&&!accountsLoading&&!accounts.some(account=>account.key===linkedAccountKey)&&<div className="publishers-alert" role="status">指定的发布账号当前不存在或已移除。</div>}
       {accountsLoading&&!accountHasSnapshot.current
         ?<Panel className="publishers-list-state"><LoadingState/></Panel>
         :accounts.length
           ?<div className="publishers-account-list">{accounts.map(account=><PublishAccountCard
             key={account.key}
             account={account}
+            highlighted={account.key===linkedAccountKey}
             busy={busyAccount===account.key}
             error={actionErrors[account.key]}
             onCheck={value=>runAccountAction(value,'check',{account_key:value.key},'账号检查已受理。')}
@@ -441,15 +478,16 @@ export default function PublishersPage(){
     </section>
 
     <section className="publishers-section publishers-tasks-section" aria-labelledby="publishers-tasks-title">
-      <div className="publishers-section-heading">
-        <div><h2 id="publishers-tasks-title">发布活动</h2><p>显示发布、登录和会话任务；任务由任务管理流程派发。</p></div>
-        <Badge>{taskHasSnapshot.current?tasks.length+' 条记录':'任务记录'}</Badge>
-      </div>
       <Panel className="publishers-task-toolbar">
-        <label><span>任务类型</span><Select value={kindFilter} options={TASK_KINDS} onChange={event=>setKindFilter(event.target.value)}/></label>
-        <label><span>执行状态</span><Select value={statusFilter} options={TASK_STATUSES} onChange={event=>setStatusFilter(event.target.value)}/></label>
-        <label className="publishers-task-search"><span>搜索记录</span><Input type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder="任务 ID、账号或执行说明"/></label>
+        <div className="publishers-task-toolbar-heading">
+          <h2 id="publishers-tasks-title">发布活动</h2>
+          <Badge>{taskHasSnapshot.current?tasks.length+' 条记录':'任务记录'}</Badge>
+        </div>
+        <Field label="任务类型"><Select value={kindFilter} options={TASK_KINDS} onChange={event=>setKindFilter(event.target.value)}/></Field>
+        <Field label="执行状态"><Select value={statusFilter} options={TASK_STATUSES} onChange={event=>setStatusFilter(event.target.value)}/></Field>
+        <Field className="publishers-task-search" label="搜索记录"><Input type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder="任务 ID、账号或执行说明"/></Field>
       </Panel>
+      {retryError&&<div className="publishers-alert" role="alert">重试失败：{retryError}</div>}
       {tasksError&&<div className="publishers-alert" role="alert">任务读取失败：{tasksError}</div>}
       {tasksLoading&&!taskHasSnapshot.current
         ?<Panel className="publishers-list-state"><LoadingState/></Panel>
@@ -459,6 +497,7 @@ export default function PublishersPage(){
             task={task}
             busy={busyTask===(task.task_id||task.id)}
             onOpen={setSelectedTask}
+            onRetry={retryPublish}
             onCancel={task.kind==='publish'&&['queued','running'].includes(task.status)?setCancelTarget:undefined}
           />)}</div>
           :tasksError?<Panel className="publishers-list-state"><p>读取失败时不显示空任务历史。</p></Panel>
@@ -498,7 +537,8 @@ export default function PublishersPage(){
     </Modal>
 
     <Modal drawer open={!!selectedTaskView} onClose={()=>setSelectedTask(null)} title="发布任务详情">
-      <TaskDetails task={selectedTaskView}/>
+      {retryError&&<p className="publish-upload-error" role="alert">重试失败：{retryError}</p>}
+      <TaskDetails task={selectedTaskView} onRetry={retryPublish} busy={!!busyTask}/>
     </Modal>
 
     <Modal open={!!cancelTarget} onClose={()=>{if(!cancelBusy)setCancelTarget(null);}} title="取消发布任务" footer={<>
@@ -509,5 +549,6 @@ export default function PublishersPage(){
       {cancelTarget&&<p className="publish-cancel-task">{publisherText(cancelTarget.title||cancelTarget.task_id)}</p>}
     </Modal>
       </>}
+    </div>
   </AtelierShell>;
 }

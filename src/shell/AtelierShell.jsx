@@ -3,20 +3,22 @@ import {AppShell,Badge,Button,Icon} from '../ui';
 import {
   getRuntimeAvailability,
   subscribeRuntimeAvailability,
-  watchRuntimeAvailability,
+  acceptRuntimeSnapshot,
 } from '../runtime-domains.mjs';
 
 const PAGE_LABELS = {
-  home: '首页工作台',
+  home: '系统总览',
+  maintenance: '开发维护',
   logs: '运行日志',
   settings: '系统设置',
   jobs: '任务管理',
   publishers: '发布管理',
   monitor: '频道监控',
+  terms: '名词对照',
 };
 
 export function AtelierBrand(){
-  return <a className="brand" href="/" aria-label="Atelier 首页"><span className="brand-mark">a<span>·</span></span><div>atelier<small>CREATIVE SYSTEM</small></div></a>;
+  return <a className="brand" href="/" aria-label="Atelier 系统总览"><span className="brand-mark">a<span>·</span></span><div>atelier<small>CREATIVE SYSTEM</small></div></a>;
 }
 export function WebConnectionStatus({connected}){
   return <div className="sidebar-foot" role="status" aria-live="polite"><span className={`tiny-dot ${connected?'':'off'}`}/>{connected?'Web 域已连接':'Web 域连接中'}<span>NODE</span></div>;
@@ -44,10 +46,15 @@ export function AtelierShell({navigation,workspace,onCatalog,header,activePage,c
     catch { return 'light'; }
   });
   useEffect(()=>{
-    const events = new EventSource('/api/events');
+    const events = new EventSource('/api/events?topics=runtime');
     events.onopen = () => setConnected(true);
     events.onerror = () => setConnected(false);
-    return () => events.close();
+    const onRuntime = event => {
+      try { acceptRuntimeSnapshot(JSON.parse(event.data)); }
+      catch { /* A malformed state frame must not break the shell or its reconnecting stream. */ }
+    };
+    events.addEventListener('runtime', onRuntime);
+    return () => { events.removeEventListener('runtime', onRuntime); events.close(); };
   },[]);
   useEffect(()=>{
     document.documentElement.dataset.theme = theme;
@@ -66,16 +73,19 @@ export function RuntimeNavigation({active}){
     getRuntimeAvailability,
     getRuntimeAvailability,
   );
-  useEffect(()=>{watchRuntimeAvailability();},[]);
+  const schedulerAvailable = !runtimeAvailability.inactiveDomains.includes('scheduler');
   const monitorAvailable = !runtimeAvailability.inactiveDomains.includes('daemons');
   const publishersAvailable = !runtimeAvailability.inactiveDomains.includes('publishers');
+  const pipelinesAvailable = !runtimeAvailability.inactiveDomains.includes('pipelines');
   const items = [
-    ['home', '/', 'grid', '首页'],
-    ['jobs', '/jobs', 'layers', '任务管理'],
+    ['home', '/', 'grid', '系统总览'],
+    ...(schedulerAvailable?[['jobs', '/jobs', 'layers', '任务管理']]:[]),
+    ...(pipelinesAvailable?[['terms', '/terms', 'book', '名词对照']]:[]),
     ...(publishersAvailable?[['publishers', '/publishers', 'upload', '发布管理']]:[]),
     ...(monitorAvailable?[['monitor','/monitor','search','频道监控']]:[]),
     ['logs', '/logs', 'book', '运行日志'],
     ['settings', '/settings', 'sliders', '系统设置'],
+    ['maintenance', '/maintenance', 'code', '开发维护'],
   ];
   return <nav className="side-nav" aria-label="运行导航">{items.map(([id,href,icon,label])=><a key={id} href={href} className={active===id?'active':''} aria-current={active===id?'page':undefined}><Icon name={icon}/><span>{label}</span></a>)}</nav>;
 }

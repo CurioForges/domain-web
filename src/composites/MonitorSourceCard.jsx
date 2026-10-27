@@ -8,8 +8,10 @@ export function MonitorSourceCard({
   identity,
   status,
   statusTone = 'neutral',
+  statusAside,
   facts = [],
   actions = [],
+  footerContent,
   expandedContent,
   children,
 }) {
@@ -28,7 +30,10 @@ export function MonitorSourceCard({
             ? <a href={safeIdentity} target="_blank" rel="noreferrer">{identity}</a>
             : <span>{identity}</span>)}
         </div>
-        <Badge tone={statusTone}>{status}</Badge>
+        <div className="monitor-source-card-status">
+          {statusAside}
+          <Badge tone={statusTone}>{status}</Badge>
+        </div>
       </header>
       {facts.length > 0 && (
         <dl className="monitor-source-facts">
@@ -38,20 +43,25 @@ export function MonitorSourceCard({
         </dl>
       )}
       {children}
-      {actions.length > 0 && (
+      {(actions.length > 0 || footerContent) && (
         <footer className="monitor-source-actions">
-          {actions.map(action => (
-            <Button
-              key={action.id}
-              size="small"
-              variant={action.variant || 'secondary'}
-              icon={action.icon}
-              disabled={action.disabled}
-              aria-expanded={action.expanded}
-              aria-controls={action.controls}
-              onClick={action.onClick}
-            >{action.label}</Button>
-          ))}
+          {footerContent}
+          {actions.length > 0 && (
+            <div className="monitor-source-action-buttons">
+              {actions.map(action => (
+                <Button
+                  key={action.id}
+                  size="small"
+                  variant={action.variant || 'secondary'}
+                  icon={action.icon}
+                  disabled={action.disabled}
+                  aria-expanded={action.expanded}
+                  aria-controls={action.controls}
+                  onClick={action.onClick}
+                >{action.label}</Button>
+              ))}
+            </div>
+          )}
         </footer>
       )}
       {expandedContent}

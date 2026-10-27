@@ -30,8 +30,13 @@ function validateSnapshot(data) {
 
 /** Receives owner-pushed pipeline declarations and keeps only the current owner epoch. */
 export class PipelineRegistry {
-  constructor(domain, { heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS, missesBeforeStale = MISSES_BEFORE_STALE } = {}) {
+  constructor(domain, {
+    heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
+    missesBeforeStale = MISSES_BEFORE_STALE,
+    getDomainState = domainId => domain.runtime.getDomain(domainId),
+  } = {}) {
     this.domain = domain;
+    this.getDomainState = getDomainState;
     this.heartbeatIntervalMs = heartbeatIntervalMs;
     this.missesBeforeStale = missesBeforeStale;
     this.snapshot = null;
@@ -92,7 +97,7 @@ export class PipelineRegistry {
     let owner = null;
     let runtimeError = null;
     try {
-      owner = await this.domain.runtime.getDomain(OWNER_DOMAIN);
+      owner = await this.getDomainState(OWNER_DOMAIN);
     } catch (error) {
       runtimeError = error.message;
     }
@@ -131,7 +136,7 @@ export class PipelineRegistry {
         throw new Error('pipelines.ping 未返回有效 owner_epoch/revision');
       }
 
-      const owner = await this.domain.runtime.getDomain(OWNER_DOMAIN);
+      const owner = await this.getDomainState(OWNER_DOMAIN);
       if (String(owner?.status || '').toLowerCase() !== 'active' || String(owner.instance_id) !== ping.data.owner_epoch) {
         throw new Error('pipelines.ping 与内核运行态实例不一致');
       }
@@ -156,7 +161,7 @@ export class PipelineRegistry {
       this.lastError = null;
       if (recovered || ownerChanged) this.consumerReadyKey = null;
 
-      const web = await this.domain.runtime.getDomain('web');
+      const web = await this.getDomainState('web');
       if (!Number.isSafeInteger(web?.instance_id) || web.instance_id < 1) throw new Error('内核运行态尚未确认 Web 域实例');
 
       const readyKey = `${web.instance_id}:${ping.data.owner_epoch}:${ping.data.revision}`;

@@ -12,7 +12,7 @@ export const Drawer = props => <Modal {...props} drawer/>;
 
 export const ConfirmDialog = ({open,onClose,onConfirm,title='确认操作',children,confirmLabel='确定',cancelLabel='取消',variant='danger'}) => <Modal open={open} onClose={onClose} title={title} footer={<><Button onClick={onClose}>{cancelLabel}</Button><Button variant={variant} onClick={()=>{onConfirm();onClose();}}>{confirmLabel}</Button></>}>{children}</Modal>;
 
-export function Toast({message,onClose}) { useEffect(()=>{if(!message)return;const t=setTimeout(onClose,3500);return()=>clearTimeout(t);},[message,onClose]); return message&&<div className="toast" role="status"><Icon name="check"/>{message}<button aria-label="关闭提示" onClick={onClose}><Icon name="close" size={16}/></button></div>; }
+export function Toast({message,onClose}) { useEffect(()=>{if(!message)return;const t=setTimeout(onClose,3500);return()=>clearTimeout(t);},[message,onClose]); return message&&<div className="toast" role="status"><Icon name="check"/>{message}<Button variant="plain" aria-label="关闭提示" onClick={onClose}><Icon name="close" size={16}/></Button></div>; }
 
 export const Tooltip = ({text,children}) => <span className="tooltip" tabIndex={0}>{children}<span role="tooltip">{text}</span></span>;
 

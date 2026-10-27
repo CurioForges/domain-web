@@ -1,5 +1,5 @@
 import React from 'react';
-import {Select,Field} from '../ui';
+import {Select,Field,Button} from '../ui';
 import {AccountSelector} from './AccountSelector';
 const visibility=[{value:'private',label:'仅自己可见'},{value:'friends',label:'好友可见'},{value:'public',label:'公开'}];
 const declaration=[{value:'ai_generated',label:'AI 生成'},{value:'',label:'无声明'},{value:'fiction',label:'虚构演绎'},{value:'opinion',label:'个人观点'},{value:'repost',label:'转载'},{value:'marketing',label:'营销推广'}];
@@ -37,6 +37,6 @@ export function PublishTargetPicker({accounts=[],value=[],onChange,disabled=fals
       }}
     />
     {disabledKeys.length>0&&<p className="muted">同一发布平台只绑定一个账号；如需更换，请先取消当前账号。</p>}
-    {value.filter(edge=>!accounts.some(account=>account.key===edge.connection_id)).map(edge=><p role="alert" className="error-text" key={edge.connection_id}>目标账号已不可用：{edge.connection_id}{!disabled&&<button type="button" onClick={()=>onChange(value.filter(item=>item!==edge))}>移除</button>}</p>)}
+    {value.filter(edge=>!accounts.some(account=>account.key===edge.connection_id)).map(edge=><p role="alert" className="error-text" key={edge.connection_id}>目标账号已不可用：{edge.connection_id}{!disabled&&<Button variant="plain" type="button" onClick={()=>onChange(value.filter(item=>item!==edge))}>移除</Button>}</p>)}
   </div>;
 }

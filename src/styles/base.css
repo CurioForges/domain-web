@@ -63,7 +63,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 main{
   max-width:1500px;
   margin:auto;
-  padding:0 48px
+  box-sizing:border-box;
+  padding:0 48px var(--space-3)
 }
 input[type=range]{
   width:100%;
@@ -108,17 +109,17 @@ to{
 }
 @media(max-width:1150px){
 main{
-  padding:0 30px
+  padding:0 30px var(--space-3)
 }
 }
 @media(max-width:850px){
 main{
-  padding:0 25px
+  padding:0 25px var(--space-3)
 }
 }
 @media(max-width:600px){
 main{
-  padding:0 18px
+  padding:0 18px var(--space-3)
 }
 }
 @media(prefers-reduced-motion:reduce){

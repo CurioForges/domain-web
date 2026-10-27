@@ -5,6 +5,8 @@ export { AssetCard, AssetPreviewer, CharacterPanel, ScenePropPanel, ReferenceGal
 
 export { AtelierShell, AtelierSidebar, AtelierBrand, WebConnectionStatus, RuntimeNavigation } from './shell/AtelierShell.jsx';
 export {DomainAssemblyPanel} from './composites/DomainAssemblyPanel.jsx';
+export {MaintenanceObservations} from './composites/MaintenanceObservations.jsx';
+export {SchedulerStatisticsCard} from './composites/SchedulerStatisticsCard.jsx';
 
 export {LogCard} from './composites/LogCard.jsx';
 export {MonitorSourceCard} from './composites/MonitorSourceCard.jsx';
@@ -24,6 +26,8 @@ export {CollectedItemCard} from './composites/CollectedItemCard.jsx';
 export {PublishAccountCard} from './composites/PublishAccountCard.jsx';
 export {LoginSessionPanel} from './composites/LoginSessionPanel.jsx';
 export {PublishTaskCard} from './composites/PublishTaskCard.jsx';
+export {PublishUploadProgress} from './composites/PublishUploadProgress.jsx';
+export {PublishTaskEvidence} from './composites/PublishTaskEvidence.jsx';
 export {ChannelPublishBindingMatrix} from './composites/ChannelPublishBindingMatrix.jsx';
 export {PublishActivityCalendar} from './composites/PublishActivityCalendar.jsx';
 export {SchedulingTimeline} from './composites/SchedulingTimeline.jsx';
@@ -35,3 +39,5 @@ export {AudioTimeline} from './composites/AudioTimeline.jsx';
 export {TaskResultDrawer} from './composites/TaskResultDrawer.jsx';
 
 export {PageHeading} from './shell/PageHeading.jsx';
+
+export {PublishExecutionProgress} from './composites/PublishExecutionProgress.jsx';

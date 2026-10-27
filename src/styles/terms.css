@@ -1,0 +1,19 @@
+.terms-alert{margin:0 0 var(--space-3);padding:var(--space-2-5) var(--space-3);border:1px solid color-mix(in srgb,var(--danger) 24%,var(--line));border-radius:var(--radius-sm);background:color-mix(in srgb,var(--danger) 6%,var(--surface));color:var(--danger);font-size:var(--text-small);overflow-wrap:anywhere}
+.terms-muted{margin:0 0 var(--space-3);color:var(--muted);font-size:var(--text-small)}
+.terms-unavailable{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-4)}
+.terms-unavailable p{margin:0;color:var(--muted);font-size:var(--text-small)}
+.dialog:has(.terms-editor-form){width:min(700px,calc(100vw - 32px))}
+.terms-editor-form{display:flex;flex-direction:column;gap:var(--space-4)}
+.terms-editor-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-4)}
+.terms-form-error{margin:0;padding:var(--space-2-5) var(--space-3);border-radius:var(--radius-sm);background:color-mix(in srgb,var(--danger) 7%,var(--surface));color:var(--danger);font-size:var(--text-small)}
+.terms-editor-form textarea{min-height:76px}
+.term-review-panel{padding:var(--space-4)}
+.term-review-panel>.term-review-heading{padding-bottom:var(--space-3);border-bottom:1px solid var(--line)}
+.term-review-panel>.term-review-heading>strong{font-size:var(--text-title-small);font-weight:500}
+.term-review-panel .term-review-row{background:var(--surface)}
+@media(max-width:760px){
+  .terms-editor-pair{grid-template-columns:1fr}
+  .terms-unavailable{align-items:flex-start;flex-direction:column}
+  .term-review-heading{align-items:flex-start;flex-direction:column}
+  .term-review-summary{justify-content:flex-start}
+}

@@ -21,7 +21,7 @@ npm test
 
 ## 运行日志
 
-打开 `/logs` 或点击侧栏「运行日志」。页面通过 `/api/logs` 和 `/api/logs/stream` 读取正式内核的历史记录与实时 SSE，通过 `/api/assembly` 展示实际注册域、路由和 ping 就绪结果。提供日志记录表、生命周期时间线、实时进度卡片三种视图，支持来源域、组件、级别和关键词筛选，暂停恢复、详情与当前视图 JSON 导出。实时进度分为等待、百分比、处理中、最近完成；不按严重级别筛选。
+打开 `/logs` 或点击侧栏「运行日志」。页面通过 `/api/logs` 和 `/api/logs/stream` 读取正式内核的历史记录与实时 SSE，通过内核状态观察流展示域状态和路由；装配读取不向各域扇出 Ping。引擎状态来自 Kernel Runtime，调用审计按需通过 `engines.inspect` 更新。提供日志记录表、生命周期时间线、实时进度卡片三种视图，支持来源域、组件、级别和关键词筛选，暂停恢复、详情与当前视图 JSON 导出。实时进度分为等待、百分比、处理中、最近完成；不按严重级别筛选。
 
 历史窗口最多 2000 条，没有游标翻页；浏览器缓存同样有界。v0.1.1 日志协议含内核绑定的 source_domain，页面提供来源筛选，旧日志显示未知。就绪探测证明处理器可响应，不等于真实模型推理验收。接口不可达时明确报错；内核历史接口自身将数据库查询错误转为空列表的行为仍受原实现限制。完整说明见 `../../docs/WEB_LOGS.md`。
 
@@ -54,7 +54,7 @@ import './src/styles/index.css';
 内置基础设施查询继续优先使用 SDK，生命周期观察事件只含元信息，完整查询结果来自原 SDK 返回值。
 `/api/assembly` 原样附带 SDK runtime.query 的 ledger 驻留计数，仅作内核诊断，不包含消息载荷，也不决定域的就绪状态。
 
-任务创建用的管线清单由 `pipelines` 域主动推送至 `web.pipeline_registry_update`，使用 Durable 完整快照 `{owner_epoch, revision, pipelines}`；Web 校验 Runtime 实例代际与 revision 后整体替换内存声明。Web 启动后每 30 秒向固定上游 `pipelines.ping` 发 Ephemeral 探测，首次就绪、实例代际/声明版本变化或探测恢复后，通过 Durable `pipelines.consumer_ready` 请求上游向当前 Web 实例重推完整快照。连续 4 次探测失败时隐藏缓存管线；Kernel Runtime 显示上游非 Active 时立即隐藏。Web 不查询 `task.catalog` 或扫描处理器目录。
+任务创建用的管线清单由 `pipelines` 域主动推送至 `web.pipeline_registry_update`，使用 Durable 完整快照 `{owner_epoch, revision, pipelines}`；Web 校验 Runtime 实例代际与 revision 后整体替换内存声明。当前域状态从 Kernel `DomainStateSnapshot` 缓存读取，普通设置、任务创建等 API 不为检查域状态重复查询 Runtime。Web 启动后每 30 秒只向固定上游 `pipelines.ping` 发一次 Ephemeral 探测，用于发现声明版本变化并恢复完整快照；首次就绪、实例代际/声明版本变化或探测恢复后，通过 Durable `pipelines.consumer_ready` 请求上游向当前 Web 实例重推完整快照。连续 4 次探测失败时隐藏缓存管线；Kernel Runtime 快照显示上游非 Active 时立即隐藏。Web 不查询 `task.catalog` 或扫描处理器目录。
 
 设置字段可用 `options_ref` 引用管线声明，例如 `@task_types.video_translate.target_lang` 对应 `pipelines[].id` 与 `create_spec[].name`。Web 在注册时读取当前选项，并在设置读取/保存时按最新有效快照重新解析；上游未就绪时先保留引用，字段暂时只读，避免域启动顺序影响设置注册。
 
@@ -86,7 +86,7 @@ RPC 请求关联、终态处理与超时清理由正式 Node SDK 0.1.8 统一负
 可复用组件仍在 `src/ui/`、`src/assets/`、`src/composites/`、`src/shell/`，通过 `src/library.js` 导出。
 开发页不被 UI 索引是导航约定，不是访问鉴权。
 
-日志卡片聚合在 `src/log-stream-model.mjs`，先以来源域、组件、操作种类、操作 ID 配对，再筛选。旧无 ID 的 start/finish 仅在同域同组件同种类内按顺序配对；开始记录不在窗口内时不伪造精确耗时。批量卡片可从引擎调用审计恢复边界，原始日志保留在详情。`GET /api/logs/state` 通过 SDK 查询内核运行态和引擎探活/调用审计，供展示核对；它不实现调度、重试或消息追踪。只有实际终态才显示完成或取消；缺少结束日志而确认已退出的显示已中断，观测到的停止时间只表示耗时上界（≤），查询失败则冻结为状态待确认。
+日志卡片聚合在 `src/log-stream-model.mjs`，先以来源域、组件、操作种类、操作 ID 配对，再筛选。旧无 ID 的 start/finish 仅在同域同组件同种类内按顺序配对；开始记录不在窗口内时不伪造精确耗时。批量卡片可从引擎调用审计恢复边界，原始日志保留在详情。`GET /api/logs/state` 通过 SDK 查询内核运行态，并按需读取引擎调用审计；它不实现调度、重试或消息追踪。只有实际终态才显示完成或取消；缺少结束日志而确认已退出的显示已中断，观测到的停止时间只表示耗时上界（≤），查询失败则冻结为状态待确认。
 
 批量日志使用 LogCard 进度形态（INFO 后百分比、底部贯穿进度条），按实际 completed_items/batch_size 更新；失败或取消保留已有进度，不填成 100%。聚合卡可内联展开子日志，子卡复用 LogCard；展开区限高可滚动且隐藏滚动条。卡片以域和 call_id 保持稳定身份，实时数据更新不会重置展开状态。历史批次成功可显示全部完成，缺少实际完成数的失败历史明确显示数量未知。
 

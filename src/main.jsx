@@ -9,11 +9,13 @@ import './styles/application.css';
 
 const pages = {
   home: HomePage,
+  maintenance: lazy(() => import('./pages/home/MaintenancePage')),
   logs: lazy(() => import('./pages/home/LogsPage')),
   settings: lazy(() => import('./pages/home/SettingsPage')),
   jobs: lazy(() => import('./pages/home/JobsPage')),
   publishers: lazy(() => import('./pages/home/PublishersPage')),
   monitor: lazy(() => import('./pages/home/MonitorPage')),
+  terms: lazy(() => import('./pages/home/TermsPage')),
   components: lazy(() => import('./pages/development/WorkshopPage')),
   assets: lazy(() => import('./pages/development/AssetLibraryPage')),
   devLogs: lazy(() => import('./pages/development/LogsPage')),
@@ -40,7 +42,7 @@ function NotFoundPage() {
     <main className="route-message" role="status">
       <h1>页面不存在</h1>
       <p>这个地址没有对应的前端页面。</p>
-      <a className="btn" href="/">返回首页</a>
+      <a className="btn" href="/">返回系统总览</a>
     </main>
   );
 }
@@ -57,11 +59,11 @@ class PageErrorBoundary extends React.Component {
     return (
       <main className="route-message" role="alert">
         <h1>页面加载失败</h1>
-        <p>页面模块或渲染过程发生错误。可以重新加载此页，或返回首页。</p>
+        <p>页面模块或渲染过程发生错误。可以重新加载此页，或返回系统总览。</p>
         <pre>{this.state.error.message || String(this.state.error)}</pre>
         <div className="route-message-actions">
           <button className="btn" type="button" onClick={() => window.location.reload()}>重新加载</button>
-          <a className="btn ghost" href="/">返回首页</a>
+          <a className="btn ghost" href="/">返回系统总览</a>
         </div>
       </main>
     );
