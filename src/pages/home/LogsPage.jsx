@@ -386,13 +386,15 @@ export default function LogsPage() {
                   expanded={expanded.get(item.key) ?? false}
                   onExpandedChange={value => setExpanded(previous => new Map(previous).set(item.key, value))}
                   record={item.record}
+                  displayMode={item.mode}
                   startedAt={item.startedAt}
                   endedAt={item.endedAt}
                   outcome={item.outcome}
                   frozenAt={item.frozenAt}
                   estimatedEnd={item.estimatedEnd}
                   entries={item.entries}
-                  records={item.kind === 'batch' ? undefined : item.records}
+                  stages={item.stages}
+                  records={item.records}
                   resolveMedia={resolveMedia}
                   onDetails={record => setSelected(record === item.record ? { ...record, aggregated_records: item.records } : record)}
                 />

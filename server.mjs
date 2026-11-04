@@ -14,7 +14,13 @@ import { isPageRoute } from './src/route-manifest.mjs';
 const require = createRequire(import.meta.url);
 const { AtelierDomain } = require('atelier-sdk');
 const domain = new AtelierDomain({ domain: 'web' });
-const request = (target,type,params={},data={}) => domain.request(target,type,params,data,{timeout:5});
+// 跨域调用不设业务超时。内核保证每条被受理的消息都有终态回执
+// （Completed / TargetInvalid / ContractInvalid / ExecutionFailed）：目标不存在时前置拦截，
+// 域退出或断连时内核/SDK 明确终结在途消息。因此这里省略 timeout，采用 SDK 默认等待，
+// 不再为单个处理器编秒数；需要等待上限时由 HTTP 调用方决定，不由消息层猜。
+// 实测参考（2026-11-04，修正前排查用）：publishers.tasks 100 条约 6.2s/708KB，
+// publishers.accounts 约 0.4s，其余处理器 0.1–0.5s。慢的处理器按域自身优化，不靠调用方放宽。
+const request=(target,type,params={},data={},options={}) => domain.request(target,type,params,data,options);
 const root = fileURLToPath(new URL('./dist', import.meta.url));
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
 const jobsRoot = path.join(projectRoot, 'data/jobs');
@@ -170,14 +176,17 @@ const server = http.createServer(async (req, res) => {
     if(req.method==='POST' && url.pathname==='/api/settings'){
       const input=await body(req);
       const pipelineSnapshot=await pipelineRegistry.view();
-      return json(res,200,{section:await updateSettings(domain,input,{resolveOptionsRef:ref=>pipelineRegistry.optionsFor(ref,pipelineSnapshot.pipelines)})});
+      const section=await updateSettings(domain,input,{resolveOptionsRef:ref=>pipelineRegistry.optionsFor(ref,pipelineSnapshot.pipelines)});
+      // 通知拥有该设置区的域失效本地缓存；对方未实现时内核直接 TargetInvalid，忽略即可。
+      domain.send(`${input.domain}.settings_changed`,'Ephemeral',{},{}).catch(()=>{});
+      return json(res,200,{section});
     }
     if(req.method==='POST' && url.pathname==='/api/handler-call'){
       const input=await body(req,16*1024*1024);
       if(typeof input.target!=='string'||!input.target.includes('.'))throw new Error('请提供完整处理器地址');
       if(!['Durable','Volatile','Ephemeral'].includes(input.message_type))throw new Error('无效消息类型');
       for(const key of ['params','data'])if(!input[key]||typeof input[key]!=='object'||Array.isArray(input[key]))throw new Error(`${key} 必须是 JSON 对象`);
-      const message_id=await domain.send(input.target,input.message_type,input.params,input.data,{timeout:5});
+      const message_id=await domain.send(input.target,input.message_type,input.params,input.data);
       return json(res,200,{message_id,target:input.target,status:'sent'});
     }
     if(req.method==='POST' && url.pathname==='/api/handler-result'){
@@ -394,7 +403,20 @@ const server = http.createServer(async (req, res) => {
       const routes={submit:'scheduler.submit',cancel:'scheduler.cancel',retry:'scheduler.retry',start:'scheduler.start',delete:'scheduler.delete',republish:'scheduler.republish',publish_discard:'scheduler.publish_discard'};
       if(!Object.hasOwn(routes,command.operation))return json(res,400,{error:'不支持的 operation'});
       const {operation,...payload}=command;
-      return json(res,200,(await request(routes[operation],'Durable',{},payload)).data);
+      const target=routes[operation];
+      // 命令走 send + waitResult：request() 超时会在 finally 里 forgetResult 丢掉结果槽，
+      // 而命令可能已被受理。这里先拿 message_id，超时就把 ID 交还调用方，可再按 ID 补取终态。
+      const message_id=await domain.send(target,'Durable',{},payload);
+      try {
+        const receipt=await domain.waitResult(message_id);
+        const data=receipt?.data;
+        return json(res,200,data&&typeof data==='object'&&!Array.isArray(data)?{...data,message_id}:{message_id,data});
+      } catch (error) {
+        if(error?.status==='timeout'||error?.status==='cancelled')
+          return json(res,202,{message_id,target,status:error.status,pending:true,
+            error:'命令已被受理但本地等待超时，可用 message_id 通过 /api/handler-result 补取终态'});
+        throw error;
+      }
     }
     if (url.pathname.startsWith('/api/')) return json(res, 404, { error: '未知接口' });
     if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: '方法不支持' });
@@ -404,13 +426,17 @@ const server = http.createServer(async (req, res) => {
       : path.resolve(root, `.${requestedPath}`);
     if (!filename.startsWith(root + path.sep)) return json(res, 403, { error: '拒绝访问' });
     const info = await stat(filename); if (!info.isFile()) return json(res, 404, { error: '文件不存在' });
-    res.writeHead(200, { 'Content-Type': types[path.extname(filename)] || 'application/octet-stream', 'Content-Length': info.size, 'X-Content-Type-Options': 'nosniff' });
+    // 入口 HTML 必须每次回源,否则刷新后仍指向已删除的旧 bundle;带哈希的资源可长期缓存。
+    const isEntry = path.basename(filename) === 'index.html';
+    const cache = isEntry ? 'no-store' : (path.dirname(filename).endsWith(`${path.sep}assets`) ? 'public, max-age=31536000, immutable' : 'no-cache');
+    res.writeHead(200, { 'Content-Type': types[path.extname(filename)] || 'application/octet-stream', 'Content-Length': info.size, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': cache });
     if (req.method === 'HEAD') return res.end(); createReadStream(filename).pipe(res);
   } catch (error) { if (res.headersSent) return res.end(); json(res, error.httpStatus || (error.code === 'ENOENT' ? 404 : error.status === 'timeout' ? 504 : 400), { error: error.message }); }
 });
 async function listen() {
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,()=>{server.off('error',reject);resolve();});});
   domain.logger.info(`web 域已监听内部端点 http://${host}:${port}`, {layer:'WEB',component:'Assembly'});
+  domain.logger.info('跨域调用不设业务超时：等待内核终态回执；命令用 send + waitResult 保留 message_id', {layer:'WEB',component:'Assembly'});
 }
 let cleanupPromise;
 function cleanup() {

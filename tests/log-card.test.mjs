@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {extractLogFiles,logCardMode,elapsedLabel} from '../src/log-card-model.mjs';
 test('read-only file extraction preserves order, spaces and original text',()=>{
@@ -12,7 +13,7 @@ test('read-only file extraction preserves order, spaces and original text',()=>{
   assert.equal(logCardMode({phase:'infer:start:1'}),'lifecycle');assert.equal(logCardMode({phase:'infer:start:1',ephemeral:true}),'progress');assert.equal(elapsedLabel(65),'1:05.00');assert.equal(elapsedLabel(59.999),'1:00.00');assert.equal(elapsedLabel(3600),'1:00:00.00');assert.equal(elapsedLabel(3661.23),'1:01:01.23');
 });
 test('one public card renders three modes, timer and supplied media without changing record',async()=>{
-  const bundle=await build({entryPoints:[new URL('../src/library.js',import.meta.url).pathname],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom'],loader:{'.css':'empty'}});const module={exports:{}};new Function('require','module','exports',bundle.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);
+  const bundle=await build({entryPoints:[fileURLToPath(new URL('../src/library.js',import.meta.url))],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom'],loader:{'.css':'empty'}});const module={exports:{}};new Function('require','module','exports',bundle.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);
   const render=props=>renderToStaticMarkup(React.createElement(module.exports.LogCard,props));
   const record=Object.freeze({ts:100,level:'INFO',source_domain:'engines',component:'WhisperEngine',message:'输出 /work/a.wav 和 /work/b.png'});
   const plain=render({record,resolveMedia:()=>'/sample-tone.wav'});assert.match(plain,/data-mode="record"/);assert.match(plain,/<audio/);assert.match(plain,/滚动切换日志文件/);assert.match(plain,/输出 \/work\/a.wav 和 \/work\/b.png/);
@@ -21,4 +22,8 @@ test('one public card renders three modes, timer and supplied media without chan
   assert.match(render({record:{...record,phase:'infer:finish:abc'}}),/耗时未知/);
   assert.match(render({record:{...record,ephemeral:true,frac:.42}}),/data-mode="progress"/);
   assert.match(render({record}),/尚未提供可访问的预览地址/);
+  const buildRecord=Object.freeze({...record,phase:'environment:build'});
+  const buildHtml=render({record:buildRecord});
+  assert.match(buildHtml,/data-mode="record"/);assert.doesNotMatch(buildHtml,/阶段计时/);
+  assert.equal(buildRecord.phase,'environment:build');
 });

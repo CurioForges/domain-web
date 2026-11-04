@@ -4,7 +4,7 @@ export class KernelObservation {
   constructor(domain, { getDomainSnapshot = () => domain.runtime.query() } = {}) {
     this.domain=domain;this.channel=new SseChannel('kernel-sdk-log-stream connected');
     this.getDomainSnapshot=getDomainSnapshot;
-    this.auditInstanceId=null;this.auditAttemptInstanceId=null;this.auditAttemptAt=0;this.auditError=null;
+    this.auditInstanceId=null;this.auditAttemptInstanceId=null;this.auditAttemptAt=0;this.auditError=null;this.executions=null;
     domain.onLog(record=>this.publish(record));
   }
   publish(record) {
@@ -20,7 +20,10 @@ export class KernelObservation {
       this.auditAttemptInstanceId=engines.instance_id;
       this.auditAttemptAt=now;
       try{
-        this.audit=(await this.domain.request('engines.inspect','Ephemeral',{}, {log_state:true},{timeout:3})).data.invocations;
+        const inspected=(await this.domain.request('engines.inspect','Ephemeral',{}, {log_state:true})).data;
+        this.audit=inspected.invocations;
+        // 在途调用的实时计数来自域内存状态;审计记录只在存盘点落库,不能用它显示进度。
+        this.executions=inspected.executions||null;
         this.auditAt=now;
         this.auditInstanceId=engines.instance_id;
         this.auditError=null;
@@ -28,7 +31,7 @@ export class KernelObservation {
     }
     if(!engineActive)this.auditError=null;
     const invocations=this.audit||[];
-    const executions=invocations.filter(item=>['queued','running'].includes(String(item.status).toLowerCase()));
+    const executions=this.executions??invocations.filter(item=>['queued','running'].includes(String(item.status).toLowerCase()));
     const engineState=engineActive?{active_calls:executions.length,executions}:null;
     return {invocations,domains:snapshot.domains.map(d=>({domain_id:d.domain_id,status:d.status,instance_id:d.instance_id})),engines:engineState,error:this.auditError,checked_at:now/1000};
   }

@@ -136,6 +136,7 @@ export default function PublishersPage(){
   const [query,setQuery]=useState('');
   const accountRequest=useRef(false);
   const taskRequest=useRef(false);
+  const taskRefreshPending=useRef(false);
   const accountHasSnapshot=useRef(false);
   const taskHasSnapshot=useRef(false);
   const addTaskRequest=useRef('');
@@ -170,6 +171,7 @@ export default function PublishersPage(){
   },[]);
 
   const refreshTasks=useCallback(async({quiet=false}={})=>{
+    taskRefreshPending.current=true;
     if(taskRequest.current)return;
     taskRequest.current=true;
     if(!quiet){
@@ -177,11 +179,14 @@ export default function PublishersPage(){
       if(!taskHasSnapshot.current)setTasksLoading(true);
     }
     try{
-      const value=await invokePublisherHandler('tasks',{limit:200});
-      if(!Array.isArray(value))throw new Error('publishers.tasks 未返回任务列表。');
-      setTasks(value);
-      taskHasSnapshot.current=true;
-      setTasksError('');
+      do{
+        taskRefreshPending.current=false;
+        const value=await invokePublisherHandler('tasks',{limit:200});
+        if(!Array.isArray(value))throw new Error('publishers.tasks 未返回任务列表。');
+        setTasks(value);
+        taskHasSnapshot.current=true;
+        setTasksError('');
+      }while(taskRefreshPending.current);
     }catch(error){
       setTasksError(messageOf(error));
     }finally{
@@ -232,10 +237,7 @@ export default function PublishersPage(){
       setTasksLoading(false);
       return undefined;
     }
-    refreshAll();
-    const timer=window.setInterval(()=>{
-      if(document.visibilityState==='visible')refreshTasks({quiet:true});
-    },5000);
+
     const onVisible=()=>{
       if(document.visibilityState==='visible'){
         refreshAccounts({quiet:true});
@@ -243,17 +245,20 @@ export default function PublishersPage(){
       }
     };
     const events=new EventSource('/api/events?topics=business');
+    const onOpen=()=>refreshAll();
+    events.addEventListener('open',onOpen);
     const onBusiness=event=>{
       try{
         const value=JSON.parse(event.data);
         if(value?.event==='publishers.account.changed')refreshAccounts({quiet:true});
+        if(value?.event==='publishers.task.changed')refreshTasks({quiet:true});
       }catch{}
     };
     events.addEventListener('business',onBusiness);
     document.addEventListener('visibilitychange',onVisible);
     window.addEventListener('focus',onVisible);
     return()=>{
-      window.clearInterval(timer);
+      events.removeEventListener('open',onOpen);
       events.removeEventListener('business',onBusiness);
       events.close();
       document.removeEventListener('visibilitychange',onVisible);
@@ -264,8 +269,7 @@ export default function PublishersPage(){
   useEffect(()=>{
     if(!publishersAvailable||!addAccountTaskId||!['queued','running'].includes(addAccountTask?.status))return undefined;
     refreshAddAccountTask(addAccountTaskId);
-    const timer=window.setInterval(()=>refreshAddAccountTask(addAccountTaskId),5000);
-    return()=>window.clearInterval(timer);
+
   },[publishersAvailable,addAccountTaskId,addAccountTask?.status,refreshAddAccountTask]);
 
   const openRegistration=useCallback(async()=>{

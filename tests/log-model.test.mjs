@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mergeLogs,filterLogs,updateProgress,phaseState,progressState} from '../src/log-model.mjs';
+import {mergeLogs,filterLogs,updateProgress,phaseInfo,phaseState,progressState} from '../src/log-model.mjs';
 test('phase and progress presentation distinguish all protocol states',()=>{
   assert.equal(phaseState('start').label,'开始');
   assert.equal(phaseState('infer:finish:abc').label,'结束');
   assert.equal(phaseState('custom').label,'阶段');
+  assert.equal(phaseInfo('environment:build'),null);
+  assert.equal(phaseState('environment:build').label,'阶段');
+  assert.equal(phaseState('environment:start:build:failed').label,'开始');
   assert.equal(progressState({waiting:true,frac:.4}).label,'等待资源');
   assert.equal(progressState({frac:.42}).value,42);
   assert.equal(progressState({frac:null}).label,'处理中');

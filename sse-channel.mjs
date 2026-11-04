@@ -21,8 +21,9 @@ export class SseChannel {
   write(res,frame){
     if(!this.clients.has(res))return false;
     if(res.destroyed||res.writableEnded||(res.writableLength||0)+Buffer.byteLength(frame)>MAX_FRAME_BYTES){this.disconnect(res);return false;}
-    try{if(res.write(frame))return true;}catch{}
-    // Disconnect just this slow/broken reader; EventSource can reconnect and logs can be queried.
+    // false means the frame was accepted into Node's writable buffer. The
+    // byte budget above bounds that buffer; backpressure alone is not failure.
+    try{res.write(frame);return true;}catch{}
     this.disconnect(res);return false;
   }
   send(res,type,data){return this.write(res,`${type?`event: ${type}\n`:''}data: ${JSON.stringify(data)}\n\n`);}

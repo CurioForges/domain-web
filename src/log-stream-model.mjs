@@ -1,92 +1,243 @@
-import {logKey, filterLogs} from './log-model.mjs';
+import {logKey, filterLogs, phaseInfo} from './log-model.mjs';
 import {logCardMode} from './log-card-model.mjs';
-export function phaseInfo(phase='') {
-  const match=phase.match(/^(?:([^:]+):)?(start|finish|fail|cancel|interrupted)(?::(.+))?$/);
-  return match?{kind:match[1]||'',status:match[2],id:match[3]||''}:null;
-}
-// Projection only: all original records stay intact and available in details/export.
-export function buildLogCards(rows, {progress=[],runtime=null,filters={},aggregateBatches=true}={}) {
-  const items=[],open=new Map();
-  // Older batches have no log envelope; the engine's own invocation audit supplies exact boundaries.
-  const input=[...rows];
-  for(const invocation of aggregateBatches?(runtime?.invocations||[]):[]){
-    if(!(invocation.batch_size>1)||!Number.isFinite(invocation.started_at))continue;
-    if(rows.some(row=>row.phase===`batch:start:${invocation.call_id}`))continue;
-    const relevant=rows.some(row=>row.source_domain==='engines'&&row.component===invocation.engine&&row.ts>=invocation.started_at&&row.ts<=(invocation.finished_at??Infinity));
-    if(!relevant)continue;
-    const base={source_domain:'engines',component:invocation.engine,level:'INFO',audit_projection:true};
-    input.push({...base,ts:invocation.started_at,phase:`batch:start:${invocation.call_id}`,message:`批量执行，共 ${invocation.batch_size} 项（引擎调用审计）`});
-    if(Number.isFinite(invocation.finished_at))input.push({...base,ts:invocation.finished_at,phase:`batch:${({succeeded:'finish',cancelled:'cancel'})[invocation.status]||'fail'}:${invocation.call_id}`,message:`批量执行 ${invocation.status}，共 ${invocation.batch_size} 项（引擎调用审计）`});
-  }
-  for(const row of input.sort((a,b)=>a.ts-b.ts||(a.id||0)-(b.id||0))) {
-    const phase=phaseInfo(row.phase);
-    if(!phase){items.push({key:logKey(row),record:row,records:[row],mode:logCardMode(row)});continue;}
-    const identity=JSON.stringify([row.source_domain,row.component,phase.kind,phase.id]);
-    let item=open.get(identity);
-    if(phase.status==='start') {
-      // Legacy phases have no operation ID; pair FIFO within source/component/kind only.
-      if(!phase.id||!item){item={key:`op:${identity}:${row.id??row.ts}`,record:row,records:[],mode:'lifecycle',kind:phase.kind,opId:phase.id,startedAt:row.ts};items.push(item);}
-      if(!open.has(identity))open.set(identity,item);
-      item.records.push(row);
-    } else {
-      if(!item){item={key:`op:${identity}:${row.id??row.ts}`,record:row,records:[],mode:'lifecycle',kind:phase.kind,opId:phase.id};items.push(item);}
-      item.record=row;item.records.push(row);item.endedAt=row.ts;item.outcome=phase.status==='finish'?'completed':phase.status==='cancel'?'cancelled':phase.status==='fail'?'failed':'interrupted';
-      if(item.startedAt==null){const elapsed=row.message.match(/耗时\s*[=:：]?\s*(\d+(?:\.\d+)?)\s*(?:秒|s)/);if(elapsed){item.startedAt=row.ts-Number(elapsed[1]);item.durationSource='log_message';}}
-      open.delete(identity);
-      if(!phase.id){const next=items.find(i=>i!==item&&i.endedAt==null&&i.key.startsWith(`op:${identity}:`));if(next)open.set(identity,next);}
+export {phaseInfo} from './log-model.mjs';
+
+/**
+ * 日志聚合的唯一规则（一次引擎调用 = 一张卡片）：
+ *
+ *   调用 (call:<id>) ── 载入周期 (load:start … load:finish) ── 周期内的日志行
+ *                    └─ 执行周期 (infer:start … infer:finish) ── 周期内的日志行
+ *
+ * - 同一 `source_domain` + `<id>` 的所有行归到同一张卡，**不按组件拆卡**：
+ *   多阶段引擎（ImageGen/UITars/Cover）在同一个 call_id 下顺序加载多个子引擎，
+ *   各子引擎的载入/执行周期作为子卡挂在调用卡下，标题仍显示各自的 component；
+ * - 带 `phase="<kind>:<status>:<id>"` 的日志按 id 归属到同一张调用卡；
+ * - 引擎内部步骤期间打印的日志带 `phase="scope:<kind>:<id>"`，按时间落进同类周期；
+ * - 实时进度按 key 里的 `<id>` 归到同一张卡；
+ * - 没有 id 的日志各自成卡。
+ */
+const SCOPE = /^scope:([A-Za-z_]+):(.+)$/;
+const rowIdentity = row => row.id != null ? `id:${row.id}` : `live:${row.stream_key ?? `${row.ts}:${row.phase}:${row.message}`}`;
+
+export function buildLogCards(rows, {progress = [], runtime = null, filters = {}} = {}) {
+  const groups = new Map();
+  const plain = [];
+  const scoped = [];
+  const seen = new Set();
+
+  for (const row of [...rows].sort((a, b) => a.ts - b.ts || (a.id || 0) - (b.id || 0))) {
+    // 同一条记录可能被实时流与历史页各送一次;重复会让周期数翻倍,这里按身份去重。
+    const identity = rowIdentity(row);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    const scopedMatch = SCOPE.exec(String(row.phase || ''));
+    if (scopedMatch) { scoped.push({row, kind: scopedMatch[1], id: scopedMatch[2]}); continue; }
+    const phase = phaseInfo(row.phase);
+    if (!phase || !phase.id) { plain.push(row); continue; }
+    // 同一 id 只建一张卡:多阶段引擎的子组件共用调用 id,组件差异留给子卡标题表达。
+    const key = `${row.source_domain}\u0000${phase.id}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = {key, id: phase.id, domain: row.source_domain, component: row.component, kind: phase.kind, rows: [], scoped: [], loose: [], startedAt: row.ts};
+      groups.set(key, group);
+    }
+    group.rows.push(row);
+    if (phase.kind === 'call') {   // 调用边界优先,避免窗口截断时被周期行误判
+      group.kind = 'call';
+      group.component = row.component;   // 卡片标题用调用自身的组件,而不是先到的子组件
+    }
+    // 只有调用自身的边界行才决定"这次调用是否结束";周期(load/infer)的收口行不代表调用结束。
+    if (phase.kind === group.kind) {
+      if (phase.status === 'start') group.startedAt = Math.min(group.startedAt, row.ts);
+      else { group.endedAt = row.ts; group.outcome = phase.status === 'finish' ? 'completed' : phase.status === 'cancel' ? 'cancelled' : 'failed'; }
     }
   }
-  // Batch lifecycle owns nested inference/load rows, not unrelated components or plain diagnostics.
-  const batches=items.filter(i=>i.kind==='batch');
-  const hidden=new Set();
-  for(const batch of batches)for(const item of items){
-    if(item===batch||item.kind==='batch')continue;
-    if(item.record.source_domain===batch.record.source_domain&&item.record.component===batch.record.component&&item.record.ts>=batch.startedAt&&item.record.ts<=(batch.endedAt??Infinity)){
-      batch.records.push(...item.records);hidden.add(item);
+
+  // 每个 (域, id) 只有一个组:子组件与调用本体同组,组件差异由各周期的 record.component 表达。
+  const groupFor = (id, domain) => [...groups.values()].find(g => g.id === id && g.domain === domain);
+
+  // 内部步骤的日志按 id + 域归到调用组（组件可以不同，例如引擎调用上游的 LLMClient）。
+  for (const entry of scoped) {
+    const group = groupFor(entry.id, entry.row.source_domain, entry.row.component);
+    if (group) group.scoped.push(entry); else plain.push(entry.row);
+  }
+
+  const looseProgress = [];
+  for (const row of progress) {
+    const match = /^[A-Za-z_]+:(.+)$/.exec(String(row.key || ''));
+    const group = match ? groupFor(match[1], row.source_domain, row.component) : null;
+    if (group) { group.progress = row; continue; }
+    looseProgress.push(row);
+  }
+
+  const items = [];
+  const checkedAt = runtime?.checked_at;
+
+  for (const group of groups.values()) {
+    // 用调用边界行作正文/项数的来源:窗口截断时 rows[0] 可能是载入行,不能拿它冒充调用开始。
+    const callStart = group.rows.find(r => { const p = phaseInfo(r.phase); return p && p.kind === group.kind && p.status === 'start'; }) || group.rows[0];
+    const startRow = callStart;
+    const startMessage = callStart?.message ?? '';
+    const total = Number((startMessage.match(/共\s*(\d+)\s*项/) || [])[1]) || 1;
+    const isBatch = total > 1;
+    const fromProgress = isBatch && Number.isFinite(group.progress?.frac) ? Math.round(group.progress.frac * total) : null;
+    const completed = group.outcome === 'completed' ? total : fromProgress;
+    // 单次调用的正文:收口后用收口消息,未收口用开始消息(不能拿载入周期的收口行冒充调用结果)。
+    const ownFinish = group.rows.find(r => { const p = phaseInfo(r.phase); return p && p.kind === group.kind && p.status !== 'start'; });
+    // 批量卡是进度卡(没有计时器),收口后把总耗时并进正文,便于一眼看到这次调用花了多久。
+    const elapsed = ownFinish ? (String(ownFinish.message || '').match(/耗时\s*([\d.]+)\s*秒/) || [])[1] : null;
+    // 计时器以引擎自己报的耗时为锚:收口行是 finished_at 之后才写的,直接拿两条日志的 ts 相减
+    // 会把落库延迟也算进去(例:计时 8.93 秒 vs 正文 8.65 秒)。
+    const cardStartedAt = Number.isFinite(Number(elapsed)) && ownFinish
+      ? ownFinish.ts - Number(elapsed) : group.startedAt;
+    const message = isBatch
+      ? `${Number.isFinite(completed) ? completed : 0} / ${total} 项${elapsed ? ` · ${elapsed} 秒` : ''}`
+      : (ownFinish?.message || startMessage);
+
+    // 每一对 start/finish 是一个周期。同类周期会并发(例如双卡各载入一次、批量推理多项并行),
+    // 所以按“(种类, 组件) 内先开始先收口”(FIFO)配对:不同组件的载入/执行互相嵌套
+    // (多阶段引擎的父调用包着子引擎),不能跨组件配对。
+    const cycles = [];
+    const openCycles = new Map();
+    for (const row of group.rows) {
+      const phase = phaseInfo(row.phase);
+      if (!phase || phase.kind === group.kind) continue;
+      const slot = `${phase.kind}\u0000${row.component}`;
+      if (!openCycles.has(slot)) openCycles.set(slot, []);
+      const queue = openCycles.get(slot);
+      if (phase.status === 'start') {
+        const cycle = {kind: phase.kind, start: row, end: null, rows: [row]};
+        queue.push(cycle);
+        cycles.push(cycle);
+      } else {
+        const cycle = queue.shift();
+        if (cycle) { cycle.end = row; cycle.rows.push(row); }
+        else cycles.push({kind: phase.kind, start: row, end: row, rows: [row]});
+      }
     }
-  }
-  for(const item of items){
-    if(item.mode!=='lifecycle'||item.endedAt!=null)continue;
-    const audit=(runtime?.invocations||[]).find(r=>r.call_id===item.opId&&Number.isFinite(r.finished_at));
-    if(audit){item.endedAt=audit.finished_at;item.outcome=({succeeded:'completed',cancelled:'cancelled'})[audit.status]||'failed';continue;}
-    const state=runtime?.domains?.find(d=>d.domain_id===item.record.source_domain);
-    const checked=runtime?.checked_at;
-    // Never use a stale snapshot to terminate a newly started operation.
-    if(checked==null||checked<item.startedAt)continue;
-    if((state&&String(state.status).toLowerCase()!=='active')||(Array.isArray(runtime?.domains)&&!state)){
-      item.endedAt=checked;item.outcome='interrupted';item.estimatedEnd=true;
-    } else if(item.record.source_domain==='engines'&&runtime.engines){
-      const engine=runtime.engines;
-      const active=engine.executions;
-      const matching=Array.isArray(active)?active.some(e=>(e.component==null||e.component===item.record.component)&&(e.started_at==null||e.started_at<=item.startedAt)):engine.active_calls>0;
-      if(!matching){item.endedAt=checked;item.outcome='interrupted';item.estimatedEnd=true;}
+    for (const entry of group.scoped) {
+      const row = entry.row;
+      const cycle = cycles.find(c => c.kind === entry.kind && row.ts >= c.start.ts && row.ts <= (c.end?.ts ?? Infinity));
+      (cycle ? cycle.rows : group.loose).push(row);
     }
-    if(item.endedAt==null&&runtime?.error){item.outcome='unknown';item.frozenAt=checked;}
+    // 阶段周期(多阶段引擎显式打的 stage 边界):把落在阶段时间窗内的子周期挂成它的子卡,
+    // 顶层只留父调用的载入/执行与各阶段本身,避免"阶段完成"排在它自己的工作之前。
+    const stageCycles = cycles.filter(c => c.kind === 'stage');
+    if (stageCycles.length) {
+      for (const stage of stageCycles) {
+        stage.children = cycles.filter(c => c !== stage && c.kind !== 'stage'
+          && c.start.ts >= stage.start.ts && c.start.ts <= (stage.end?.ts ?? Infinity));
+      }
+      const nestedCycles = new Set(stageCycles.flatMap(s => s.children || []));
+      cycles.splice(0, cycles.length, ...cycles.filter(c => !nestedCycles.has(c)));
+    }
+    const KIND_LABEL = {load: '载入', infer: '执行', tool: '工具', download: '下载', stage: '阶段'};
+    // 多阶段调用的阶段进度:总数/已完成/失败/当前阶段。外层的生命周期卡据此显示进度条。
+    const stages = stageCycles.length ? {
+      total: stageCycles.length,
+      completed: stageCycles.filter(c => c.end && !String(c.end.phase).includes(':fail:')).length,
+      failed: stageCycles.filter(c => c.end && String(c.end.phase).includes(':fail:')).length,
+      current: (stageCycles.find(c => !c.end)?.start.message || '').replace(/·开始$/, ''),
+    } : null;
+    // 多阶段调用尚未收口时,正文直接显示当前阶段,进度条给出已完成阶段数。
+    const runningStage = stages?.current && group.endedAt == null ? stages.current : null;
+    const entryFor = cycle => ({
+      key: `cycle:${group.domain}:${group.id}:${cycle.kind}:${cycle.start.ts}`,
+      cycle: true,
+      cycleLabel: KIND_LABEL[cycle.kind] || cycle.kind,
+      // LogCard 读的是 displayMode;传 lifecycle 才会按生命周期卡渲染(带计时/开始-结束徽章)。
+      mode: 'lifecycle',
+      displayMode: 'lifecycle',
+      // 保留阶段名(load:start / infer:start)让徽章按“开始/进行中”显示;不带调用 id,避免噪声。
+      record: {...cycle.start, phase: `${cycle.kind}:start`, message: cycle.end?.message || cycle.start.message},
+      startedAt: cycle.start.ts,
+      endedAt: cycle.end?.ts,
+      outcome: cycle.end ? (String(cycle.end.phase).includes(':fail:') ? 'failed' : 'completed') : undefined,
+      // 周期内所有日志行都保留在这个周期下(含周期自身的开始/收口行),不静默丢弃任何记录。
+      records: [...new Set(cycle.rows)].sort((a, b) => a.ts - b.ts),
+      entries: (cycle.children || []).map(entryFor),
+    });
+    const entries = cycles.map(entryFor);
+
+    if (entries.length && group.loose.length) entries[entries.length - 1].records.push(...group.loose);
+    // 中断判定:只作为"进程被强杀、永远不会来收口行"的兜底。
+    // 运行态快照本身最多 15s 才刷新一次,所以必须等这次调用**安静了足够久**才下结论,
+    // 否则刚启动的调用会被旧快照误判成已中断。
+    let { endedAt, outcome } = group;
+    const audit = (runtime?.invocations || []).find(r => r.call_id === group.id);
+    // 收口日志可能还在更早的页里没加载;审计记录有权威终态时以它为准,避免误判"已中断"。
+    if (endedAt == null && audit && Number.isFinite(audit.finished_at)) {
+      endedAt = audit.finished_at;
+      outcome = audit.status === 'succeeded' ? 'completed' : audit.status === 'cancelled' ? 'cancelled' : 'failed';
+    }
+    const lastRowTs = group.rows.reduce((max, row) => Math.max(max, row.ts), group.startedAt ?? 0);
+    if (endedAt == null && checkedAt != null && checkedAt - lastRowTs >= 20 && checkedAt >= group.startedAt) {
+      const domainState = runtime?.domains?.find(d => d.domain_id === group.domain);
+      const executions = runtime?.engines?.executions;
+      const running = group.domain === 'engines' && Array.isArray(executions)
+        ? executions.some(e => e.call_id === group.id)
+        : String(domainState?.status || '').toLowerCase() === 'active';
+      if (!running) { endedAt = checkedAt; outcome = 'interrupted'; }
+    }
+
+    // 调用自身的边界行(开始/收口):卡片正文已概括,但原始记录仍保留在卡片下,不丢行。
+    const boundaryRows = group.rows.filter(r => phaseInfo(r.phase)?.kind === group.kind);
+    const cardRecords = [...boundaryRows, ...group.loose].sort((a, b) => a.ts - b.ts);
+
+    items.push({
+      // 同域同 id 可能有多个组件(引擎 + 子组件),key 必须带组件,否则 React 会撞 key。
+      key: `${group.kind}:${group.domain}:${group.component}:${group.id}`,
+      kind: group.kind,
+      id: group.id,
+      domain: group.domain,
+      component: group.component,
+      startedAt: cardStartedAt,
+      endedAt,
+      outcome,
+      // 进行中的批量用进度卡(实时计数 + 进度条);一旦收口就切回生命周期卡,显示总耗时与结束状态。
+      mode: (isBatch && endedAt == null) ? 'progress' : 'lifecycle',
+      entries,
+      records: cardRecords,
+      record: {
+        ...startRow,
+        phase: '',   // 卡片已用标题/正文概括,不再把内部调用 id 显示成 phase 行
+        key: (isBatch && endedAt == null) ? `call:${group.id}` : undefined,
+        ephemeral: isBatch && endedAt == null,
+        frac: isBatch && Number.isFinite(completed) ? completed / total : undefined,
+        done: isBatch && outcome === 'completed',
+        cancelled: isBatch && outcome === 'cancelled',
+        failed: isBatch && outcome === 'failed',
+        interrupted: isBatch && outcome === 'interrupted',
+        message: runningStage || message,
+      },
+      stages,
+    });
   }
-  for(const row of progress){
-    const batch=batches.find(b=>b.record.source_domain===row.source_domain&&row.key===`batch:${b.opId}`);
-    if(batch){batch.progress=row;continue;}
-    const domain=runtime?.domains?.find(d=>d.domain_id===row.source_domain);
-    const ended=runtime?.checked_at>=row.ts&&((domain&&String(domain.status).toLowerCase()!=='active')||(row.source_domain==='engines'&&runtime.engines?.active_calls===0));
-    const record=!row.done&&ended?{...row,interrupted:true}:!row.done&&runtime?.error?{...row,state_unknown:true}:row;
-    items.push({key:`progress:${row.source_domain}:${row.key}`,record,records:[row],mode:'progress'});
+
+  for (const row of plain) items.push({key: logKey(row), record: row, records: [row], mode: logCardMode(row)});
+  for (const row of looseProgress) {
+    if (row.done === true && !row.message && !Number.isFinite(row.frac)) continue;
+    items.push({key: `progress:${row.source_domain}:${row.key}`, record: row, records: [row], mode: 'progress'});
   }
-  for(const batch of batches){
-    const audit=(runtime?.invocations||[]).find(r=>r.call_id===batch.opId);
-    const active=runtime?.engines?.executions?.find(r=>r.call_id===batch.opId);
-    const total=audit?.batch_size??active?.batch_size??Number(batch.record.message.match(/共\s*(\d+)\s*项/)?.[1]);
-    const completed=batch.outcome==='completed'?total:(active?.completed_items??audit?.completed_items??(Number.isFinite(batch.progress?.frac)&&total>0?Math.round(batch.progress.frac*total):null));
-    const fraction=Number.isFinite(completed)&&total>0?completed/total:(batch.progress?.frac??null);
-    const summary=Number.isFinite(completed)&&total>0?`${completed} / ${total} 项`:total>0?`共 ${total} 项 · 已完成数量未知`:'批量执行';
-    batch.key=`batch:${batch.record.source_domain}:${batch.opId}`;
-    batch.mode='progress';
-    batch.entries=buildLogCards(batch.records.filter(r=>!r.audit_projection&&phaseInfo(r.phase)?.kind!=='batch'),{runtime,aggregateBatches:false});
-    batch.record={...batch.record,key:`batch:${batch.opId}`,ephemeral:true,frac:fraction,
-      done:batch.outcome==='completed',cancelled:batch.outcome==='cancelled',failed:batch.outcome==='failed',
-      interrupted:batch.outcome==='interrupted',state_unknown:batch.outcome==='unknown',message:summary};
-  }
-  return items.filter(i=>!hidden.has(i)&&i.records.some(r=>filterLogs([r],filters).length)).sort((a,b)=>{
-    const running=i=>(i.mode==='lifecycle'||i.kind==='batch')&&i.endedAt==null&&i.outcome!=='unknown';
-    return Number(running(b))-Number(running(a))||(b.endedAt??b.record.ts)-(a.endedAt??a.record.ts);
-  });
+
+  // 排序只按"最近一条日志的时间",不做运行中置顶:
+  // 置顶会让卡片在完成的一瞬间从顶部跳到历史位置(看起来像消失),也会打乱时间流。
+  const lastActivity = item => {
+    let ts = item.record?.ts ?? 0;
+    for (const row of item.records || []) if (row?.ts > ts) ts = row.ts;
+    for (const entry of item.entries || []) {
+      if (entry.startedAt > ts) ts = entry.startedAt;
+      if (entry.endedAt != null && entry.endedAt > ts) ts = entry.endedAt;
+      for (const row of entry.records || []) if (row?.ts > ts) ts = row.ts;
+    }
+    return ts;
+  };
+
+  return items
+    .filter(item => {
+      const rows = [item.record, ...(item.records || [])];
+      for (const entry of item.entries || []) rows.push(entry.record, ...(entry.records || []));
+      return rows.some(row => row && filterLogs([row], filters).length);
+    })
+    .sort((a, b) => (lastActivity(b) - lastActivity(a)) || ((b.record?.ts ?? 0) - (a.record?.ts ?? 0)));
 }

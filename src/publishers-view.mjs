@@ -22,7 +22,7 @@ export function publisherText(value, fallback = '—') {
 /** Read the current AccountView state, with support for the former login flag. */
 export function publisherLoginState(account) {
   const state = account?.login_state;
-  if (state === 'valid' || state === 'invalid' || state === 'unknown') return state;
+  if (state === 'valid' || state === 'invalid' || state === 'unknown' || state === 'expired') return state;
   if (account?.status?.logged_in === true) return 'valid';
   if (account?.status?.logged_in === false) return 'invalid';
   return 'unknown';

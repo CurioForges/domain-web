@@ -76,10 +76,15 @@ export function filterLogs(rows,{level='',source='',layer='',component='',query=
   const needle=query.trim().toLowerCase();
   return rows.filter(row=>(!level||row.level===level)&&(!source||(row.source_domain||'unknown')===source)&&(!layer||row.layer===layer)&&(!component||row.component===component)&&(!needle||[row.source_domain,row.message,row.phase,row.layer,row.component].join(' ').toLowerCase().includes(needle)));
 }
+export function phaseInfo(phase=''){
+  const match=phase.match(/^(?:([^:]+):)?(start|finish|fail|cancel|interrupted)(?::(.+))?$/);
+  return match?{kind:match[1]||'',status:match[2],id:match[3]||''}:null;
+}
 export function phaseState(phase=''){
-  if(/(^|:)(fail|cancel|interrupted)($|:)/.test(phase))return {label:phase.includes('cancel')?'已取消':phase.includes('interrupted')?'已中断':'失败',tone:'danger'};
-  if(/(^|:)start($|:)/.test(phase))return {label:'开始',tone:'warning'};
-  if(/(^|:)finish($|:)/.test(phase))return {label:'结束',tone:'success'};
+  const status=phaseInfo(phase)?.status;
+  if(['fail','cancel','interrupted'].includes(status))return {label:status==='cancel'?'已取消':status==='interrupted'?'已中断':'失败',tone:'danger'};
+  if(status==='start')return {label:'开始',tone:'warning'};
+  if(status==='finish')return {label:'结束',tone:'success'};
   return {label:'阶段',tone:'neutral'};
 }
 export function progressState(row){

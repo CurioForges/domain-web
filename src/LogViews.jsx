@@ -1,9 +1,9 @@
-import {phaseState,progressState} from './log-model.mjs';
+import {phaseInfo,phaseState,progressState} from './log-model.mjs';
 import React from 'react';
 import {Badge,Button,Progress} from './library';
 import './log-views.css';
 export function LifecycleView({rows,onSelect,date}){
-  const phases=rows.filter(row=>row.phase);
+  const phases=rows.filter(row=>phaseInfo(row.phase));
   return <div className="lifecycle-view"><p className="view-explanation">按时间展示原始阶段事件。没有执行关联 ID 的 start / finish 不自动配对，也不据此计算耗时。</p>{phases.length?phases.map(row=>{const state=phaseState(row.phase);return <article key={JSON.stringify([row.source_domain,row.ts,row.id,row.message,row.phase])} className={`phase-event phase-${state.label==='开始'?'start':state.label==='结束'?'finish':'other'}`}><span className="phase-dot"/><div><div className="row wrap"><Badge tone={state.tone}>{state.label}</Badge><strong>{row.source_domain||'未知（旧日志）'} / {row.component||'—'}</strong><time>{date(row.ts)}</time></div><p>{row.message}</p><code>{row.phase}</code></div><Button size="small" onClick={()=>onSelect(row)}>查看</Button></article>}):<p className="view-empty">当前筛选窗口没有生命周期事件。域上报 phase 后会在这里显示。</p>}</div>;
 }
 export function ProgressView({rows,connection}){

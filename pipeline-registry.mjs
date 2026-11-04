@@ -130,7 +130,7 @@ export class PipelineRegistry {
     this.lastCheckedAt = new Date().toISOString();
     let pingConfirmed = false;
     try {
-      const ping = await this.domain.request(OWNER_PING, 'Ephemeral', {}, {}, { timeout: 5 });
+      const ping = await this.domain.request(OWNER_PING, 'Ephemeral', {}, {});
       if (typeof ping.data?.ready !== 'boolean') throw new Error('pipelines.ping 未返回 ready 状态');
       if (!runtimeEpoch(ping.data?.owner_epoch) || !Number.isSafeInteger(ping.data?.revision) || ping.data.revision < 1) {
         throw new Error('pipelines.ping 未返回有效 owner_epoch/revision');
@@ -167,7 +167,7 @@ export class PipelineRegistry {
       const readyKey = `${web.instance_id}:${ping.data.owner_epoch}:${ping.data.revision}`;
       const needsSnapshot = this.snapshot?.owner_epoch !== ping.data.owner_epoch || this.snapshot?.revision < ping.data.revision;
       if (needsSnapshot && this.consumerReadyKey !== readyKey) {
-        await this.domain.request(OWNER_READY, 'Durable', {}, { consumer_epoch: String(web.instance_id) }, { timeout: 5 });
+        await this.domain.request(OWNER_READY, 'Durable', {}, { consumer_epoch: String(web.instance_id) });
         this.consumerReadyKey = readyKey;
       }
     } catch (error) {

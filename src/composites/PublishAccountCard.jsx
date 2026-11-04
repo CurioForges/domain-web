@@ -3,7 +3,7 @@ import {Badge,Button,Icon} from '../ui';
 import {publisherLoginState,publisherText} from '../publishers-view.mjs';
 import {publishAccountAnchor} from '../publisher-links.mjs';
 
-const loginLabels={valid:'已登录',invalid:'未登录',unknown:'登录状态未知'};
+const loginLabels={valid:'已登录',invalid:'未登录',expired:'登录已过期',unknown:'登录状态未知'};
 const checkLabels={idle:'未检查',queued:'等待检查',running:'正在检查',completed:'检查完成',failed:'检查失败'};
 
 function timestamp(value){
@@ -20,15 +20,17 @@ export function PublishAccountCard({account,onCheck,onLogin,onSession,onDelete,b
   const check=publisherText(account.check_state,'idle');
   const lifecycleTone=lifecycle==='delete_failed'?'danger':lifecycle==='deleting'?'warning':'neutral';
   const lifecycleLabel=lifecycle==='delete_failed'?'删除失败':lifecycle==='deleting'?'删除中':'账号';
-  const loginTone=login==='valid'?'success':login==='invalid'?'warning':'neutral';
+  const loginTone=login==='expired'?'warning':check==='failed'?'danger':login==='valid'?'success':login==='invalid'?'warning':'neutral';
+  const loginLabel=login==='expired'?'登录已过期':check==='failed'?'登录态不可用':(loginLabels[login]||login);
   const checkTone=check==='failed'?'danger':check==='running'||check==='queued'?'warning':'neutral';
+  // 检查失败只影响“能不能用”，不阻止重新检查/重新登录/删除。
   const unavailable=lifecycle!=='active';
 
   return <article id={publishAccountAnchor(account.key)} tabIndex={-1} className={`publish-account-card${highlighted?' is-linked':''}`}>
     <header>
       <span className="account-avatar"><Icon name="user" size={22}/></span>
       <div><strong>{publisherText(account.name||account.account_id)}</strong><small>{publisherText(account.platform)} · {publisherText(account.account_id)}</small></div>
-      <div className="publish-account-badges"><Badge tone={lifecycleTone}>{lifecycleLabel}</Badge><Badge tone={loginTone}>{loginLabels[login]||login}</Badge></div>
+      <div className="publish-account-badges"><Badge tone={lifecycleTone}>{lifecycleLabel}</Badge><Badge tone={loginTone}>{loginLabel}</Badge></div>
     </header>
     <dl className="publish-account-facts">
       <div><dt>账号标识</dt><dd>{publisherText(account.key)}</dd></div>
