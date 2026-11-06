@@ -12,7 +12,6 @@ import '../../styles/settings.css';
 import {
   getRuntimeAvailability,
   subscribeRuntimeAvailability,
-  trackRuntimeDomains,
 } from '../../runtime-domains.mjs';
 
 async function requestJson(url, options) {
@@ -116,10 +115,9 @@ export default function SettingsPage() {
   }, [refresh]);
 
   useEffect(() => {
-    trackRuntimeDomains(sectionDomains ? sectionDomains.split('\u0000') : []);
-  }, [sectionDomains]);
+    }, [sectionDomains]);
 
-  const visibleSections = sections.filter(section => !runtimeAvailability.inactiveDomains.includes(section.domain));
+  const visibleSections = sections.filter(section => isDomainAvailable(section.domain));
 
   const save = async section => {
     if (!section || saving) return;

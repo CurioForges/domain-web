@@ -22,7 +22,7 @@ import { PublishAccountCard } from '../../composites/PublishAccountCard';
 import { PublishTaskCard } from '../../composites/PublishTaskCard';
 import { invokePublisherHandler } from '../../api/publishers.mjs';
 import { publisherLoginState, publisherText } from '../../publishers-view.mjs';
-import { getRuntimeAvailability, subscribeRuntimeAvailability } from '../../runtime-domains.mjs';
+import { getRuntimeAvailability, subscribeRuntimeAvailability, isDomainAvailable } from '../../runtime-domains.mjs';
 import '../../styles/publishers.css';
 import {publishAccountAnchor} from '../../publisher-links.mjs';
 
@@ -100,7 +100,7 @@ export default function PublishersPage(){
     getRuntimeAvailability,
     getRuntimeAvailability,
   );
-  const publishersAvailable=!runtimeAvailability.inactiveDomains.includes('publishers');
+  const publishersAvailable=isDomainAvailable('publishers');
   const [linkedAccountKey]=useState(()=>typeof window==='undefined'?'':new URLSearchParams(window.location.search).get('account_key')||'');
   const linkedAccountScrolled=useRef(false);
   const [accounts,setAccounts]=useState([]);

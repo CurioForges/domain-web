@@ -8,5 +8,7 @@ export function domainOperation(domain){
 export async function controlDomain(domain,action){
   const response=await fetch('/api/domain-control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({domain,action})});
   const result=await response.json();if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+  // 域操作之后重新问一次内核，让可用性门控跟上真实状态。
+  void (await import('./runtime-domains.mjs')).refreshRuntimeAvailability();
   return result;
 }

@@ -4,6 +4,8 @@ import {
   getRuntimeAvailability,
   subscribeRuntimeAvailability,
   acceptRuntimeSnapshot,
+  refreshRuntimeAvailability,
+  isDomainAvailable,
 } from '../runtime-domains.mjs';
 
 const PAGE_LABELS = {
@@ -46,11 +48,15 @@ export function AtelierShell({navigation,workspace,onCatalog,header,activePage,c
     catch { return 'light'; }
   });
   useEffect(()=>{
+    void refreshRuntimeAvailability();
     const events = new EventSource('/api/events?topics=runtime');
     events.onopen = () => setConnected(true);
     events.onerror = () => setConnected(false);
     const onRuntime = event => {
-      try { acceptRuntimeSnapshot(JSON.parse(event.data)); }
+      try {
+        acceptRuntimeSnapshot(JSON.parse(event.data));
+        void refreshRuntimeAvailability();
+      }
       catch { /* A malformed state frame must not break the shell or its reconnecting stream. */ }
     };
     events.addEventListener('runtime', onRuntime);
@@ -73,10 +79,10 @@ export function RuntimeNavigation({active}){
     getRuntimeAvailability,
     getRuntimeAvailability,
   );
-  const schedulerAvailable = !runtimeAvailability.inactiveDomains.includes('scheduler');
-  const monitorAvailable = !runtimeAvailability.inactiveDomains.includes('daemons');
-  const publishersAvailable = !runtimeAvailability.inactiveDomains.includes('publishers');
-  const pipelinesAvailable = !runtimeAvailability.inactiveDomains.includes('pipelines');
+  const schedulerAvailable = isDomainAvailable('scheduler');
+  const monitorAvailable = isDomainAvailable('daemons');
+  const publishersAvailable = isDomainAvailable('publishers');
+  const pipelinesAvailable = isDomainAvailable('pipelines');
   const items = [
     ['home', '/', 'grid', '系统总览'],
     ...(schedulerAvailable?[['jobs', '/jobs', 'layers', '任务管理']]:[]),

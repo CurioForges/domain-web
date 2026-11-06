@@ -23,7 +23,7 @@ import { PublishTargetPicker } from '../../composites/PublishTargetPicker';
 import { readChannelPublishTargets } from '../../composites/ChannelPublishBindingMatrix';
 import { invokeHandler } from '../../api/handler-call.mjs';
 import { probeTaskSource } from '../../api/task-source.mjs';
-import { getRuntimeAvailability, subscribeRuntimeAvailability } from '../../runtime-domains.mjs';
+import { getRuntimeAvailability, subscribeRuntimeAvailability, isDomainAvailable } from '../../runtime-domains.mjs';
 import { publisherText } from '../../publishers-view.mjs';
 import '../../styles/monitor.css';
 
@@ -297,10 +297,8 @@ export default function MonitorPage() {
     getRuntimeAvailability,
     getRuntimeAvailability,
   );
-  const domainAvailable = runtimeAvailability.initialized
-    ? !runtimeAvailability.inactiveDomains.includes('daemons')
-    : null;
-  const publishersAvailable = !runtimeAvailability.inactiveDomains.includes('publishers');
+  const domainAvailable = runtimeAvailability.initialized ? isDomainAvailable('daemons') : null;
+  const publishersAvailable = isDomainAvailable('publishers');
   const [channels, setChannels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

@@ -16,7 +16,7 @@ import {
 } from '../../library';
 import {TermReviewPanel} from '../../composites/TermReviewPanel';
 import {invokeHandler} from '../../api/handler-call.mjs';
-import {getRuntimeAvailability,subscribeRuntimeAvailability} from '../../runtime-domains.mjs';
+import {getRuntimeAvailability,subscribeRuntimeAvailability,isDomainAvailable} from '../../runtime-domains.mjs';
 import '../../styles/terms.css';
 
 const HANDLERS={
@@ -84,7 +84,7 @@ function TermEditorModal({entry,busy,onClose,onSave}){
 
 export default function TermsPage(){
   const runtimeAvailability=useSyncExternalStore(subscribeRuntimeAvailability,getRuntimeAvailability,getRuntimeAvailability);
-  const pipelinesAvailable=!runtimeAvailability.inactiveDomains.includes('pipelines');
+  const pipelinesAvailable=isDomainAvailable('pipelines');
   const [terms,setTerms]=useState([]);
   const [handlers,setHandlers]=useState([]);
   const [loading,setLoading]=useState(true);

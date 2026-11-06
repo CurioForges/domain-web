@@ -92,7 +92,7 @@ async function readAssemblySnapshot() {
     const result = {
       source: 'kernel.runtime',
       event_scope: 'unsubscribed',
-      domains: runtime.map(item => ({ ...item, status: item.status.toLowerCase(), is_process: !!item.process?.command, runtime: item.process?.command ? `${item.process.command} (专用管道进程)` : 'Rust (内置宿主域)', ready: null })),
+      domains: runtime.map(item => ({ ...item, status: item.status.toLowerCase(), is_process: !!item.process?.command, runtime: item.process?.command ? `${item.process.command} (专用管道进程)` : 'Rust (内置宿主域)' })),
       active_routes: runtime.flatMap(item => item.routes),
       total_events: null,
       invalid_count: null,

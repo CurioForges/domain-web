@@ -24,7 +24,7 @@ test('same Release kernel provides live logs, persisted history, assembly and re
   }}
   t.after(async()=>{for(const controller of controllers)controller.abort();await stop();await writeFile(path.join(dir,'runtime.log'),output);});
   await start();assert.equal((await fetch(base+'/logs')).status,200);assert.equal((await fetch(base+'/api/logs?limit=2001')).status,400);
-  const assembly=await (await fetch(base+'/api/assembly')).json();const web=assembly.domains.find(d=>d.domain_id==='web');assert.equal(assembly.domains.length,1);assert.equal(web.status,'active');assert.equal(web.ready,true);assert.ok(web.routes.includes('web.ping'));
+  const assembly=await (await fetch(base+'/api/assembly')).json();const web=assembly.domains.find(d=>d.domain_id==='web');assert.equal(assembly.domains.length,1);assert.equal(web.status,'active');assert.equal(web.ready,undefined);assert.ok(web.routes.includes('web.ping'));
   const abort=new AbortController();controllers.push(abort);const stream=await fetch(base+'/api/logs/stream',{signal:abort.signal});assert.equal(stream.status,200);const reader=stream.body.getReader();let text='';
   const response=await fetch(base+'/api/probe',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const receipt=await response.json();
   while(!text.includes(receipt.message_id)){const {done,value}=await reader.read();if(done)break;text+=new TextDecoder().decode(value);}assert.ok(text.includes('内核探针完成'));assert.ok(text.includes('"source_domain":"web"'));abort.abort();

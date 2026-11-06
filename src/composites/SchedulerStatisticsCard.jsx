@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Icon, Panel, Select } from '../ui';
 import { invokeHandler } from '../api/handler-call.mjs';
-import { getRuntimeAvailability, subscribeRuntimeAvailability } from '../runtime-domains.mjs';
+import { getRuntimeAvailability, subscribeRuntimeAvailability, isDomainAvailable } from '../runtime-domains.mjs';
 import '../styles/scheduler-statistics.css';
 
 const STATUS_LABELS = {
@@ -268,8 +268,8 @@ export function SchedulerStatisticsCard() {
     getRuntimeAvailability,
     getRuntimeAvailability,
   );
-  const schedulerAvailable = !runtimeAvailability.inactiveDomains.includes('scheduler');
-  const publishersAvailable = !runtimeAvailability.inactiveDomains.includes('publishers');
+  const schedulerAvailable = isDomainAvailable('scheduler');
+  const publishersAvailable = isDomainAvailable('publishers');
   const [data, setData] = useState(EMPTY_DATA);
   const [errors, setErrors] = useState(EMPTY_ERRORS);
   const [loading, setLoading] = useState({ overview: true, trends: true, breakdown: true, publishing: true });

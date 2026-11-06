@@ -18,7 +18,7 @@ import {
 } from '../../library';
 import { invokeHandler } from '../../api/handler-call.mjs';
 import { probeTaskSource } from '../../api/task-source.mjs';
-import { getRuntimeAvailability, subscribeRuntimeAvailability } from '../../runtime-domains.mjs';
+import { getRuntimeAvailability, subscribeRuntimeAvailability, isDomainAvailable } from '../../runtime-domains.mjs';
 import '../../styles/jobs.css';
 
 const STATUS_OPTIONS = [
@@ -51,10 +51,10 @@ export default function JobsPage() {
     getRuntimeAvailability,
     getRuntimeAvailability,
   );
-  const monitorAvailable = !runtimeAvailability.inactiveDomains.includes('daemons');
-  const publishersAvailable = !runtimeAvailability.inactiveDomains.includes('publishers');
+  const monitorAvailable = isDomainAvailable('daemons');
+  const publishersAvailable = isDomainAvailable('publishers');
   const publisherInstanceId = runtimeAvailability.domains.find(domain => domain.domain_id === 'publishers')?.instance_id ?? null;
-  const schedulerAvailable = !runtimeAvailability.inactiveDomains.includes('scheduler');
+  const schedulerAvailable = isDomainAvailable('scheduler');
   const schedulerInstanceId = runtimeAvailability.domains.find(domain => domain.domain_id === 'scheduler')?.instance_id ?? null;
   const [snapshot, setSnapshot] = useState(null);
   const [schedulerPublishRoutes, setSchedulerPublishRoutes] = useState(null);
