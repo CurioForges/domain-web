@@ -69,7 +69,9 @@ export class PipelineRegistry {
     if (this.consumerReadyKey === key || this.replayInFlight === key) return;
     this.replayInFlight = key;
     try {
-      await this.domain.request(OWNER_READY, 'Durable', {}, { consumer_epoch: key });
+      // 有界等待：管线域正在滚动更新时，这次重放可能永远等不到回执；
+      // 超时后允许下一次域状态快照重新发起，而不是卡死在这一个请求上。
+      await this.domain.request(OWNER_READY, 'Durable', {}, { consumer_epoch: key }, { timeout: 5 });
       this.consumerReadyKey = key;
       this.lastError = null;
     } catch (error) {
