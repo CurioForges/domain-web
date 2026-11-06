@@ -30,7 +30,7 @@ function lockFor(key, work) {
   return next.finally(() => { if (locks.get(key) === next) locks.delete(key); });
 }
 async function query(domain, category, recordId) {
-  const result = await domain.storageQueryAsync({ category, recordId, limit: 1 });
+  const result = await domain.storageQuery({ category, record_id: recordId, limit: 1 });
   return result.items?.[0] || null;
 }
 async function readSection(domain, owner, sectionId) {
@@ -73,7 +73,7 @@ export async function registerSettings(domain, msg, { resolveOptionsRef } = {}) 
       const previousValues = await query(domain, VALUES, key);
       const fields = section.fields.filter(field => !field.hidden).map(field => resolveFieldOptions(field, resolveOptionsRef));
       const schema = { id: section.id, domain: owner, label: section.label || section.id, description: section.description || '', fields };
-      await domain.storageInsertAsync(key, CATALOG, schema, true);
+      await domain.storageInsert(key, CATALOG, schema, true);
       const valueId = valueKey(owner, section.id);
       const valuesRow = await query(domain, VALUES, valueId);
       if (!valuesRow) {
@@ -82,7 +82,7 @@ export async function registerSettings(domain, msg, { resolveOptionsRef } = {}) 
         assertObject(initial, '初始设置');
         for (const field of schema.fields) if (Object.hasOwn(initial, field.name)) { validateValue(field, initial[field.name]); values[field.name] = initial[field.name]; }
         for (const field of schema.fields) if (Object.hasOwn(previousValues?.data || {}, field.name)) values[field.name] = previousValues.data[field.name];
-        await domain.storageInsertAsync(valueId, VALUES, values, true);
+        await domain.storageInsert(valueId, VALUES, values, true);
       }
     });
   }
@@ -97,8 +97,8 @@ export async function registerSettings(domain, msg, { resolveOptionsRef } = {}) 
 }
 export async function listSettings(domain, { resolveOptionsRef } = {}) {
   const [catalog, values] = await Promise.all([
-    domain.storageQueryAsync({ category: CATALOG, limit: 500 }),
-    domain.storageQueryAsync({ category: VALUES, limit: 500 }),
+    domain.storageQuery({ category: CATALOG, limit: 500 }),
+    domain.storageQuery({ category: VALUES, limit: 500 }),
   ]);
   const valueMap = new Map((values.items || []).map(row => [row.record_id, row.data]));
   return (catalog.items || []).map(row => {
@@ -126,7 +126,7 @@ export async function updateSettings(domain, input, { resolveOptionsRef } = {}) 
     const valueId = valueKey(input.domain, input.section_id);
     const row = await query(domain, VALUES, valueId);
     const next = { ...(row?.data || {}), ...patch };
-    await domain.storageInsertAsync(valueId, VALUES, next, true);
+    await domain.storageInsert(valueId, VALUES, next, true);
     return publicSection(schema, next);
   });
 }

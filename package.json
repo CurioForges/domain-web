@@ -9,7 +9,7 @@
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "atelier-sdk": "file:../../sdk/atelier-sdk-0.1.15.tgz",
+    "atelier-sdk": "file:../../sdk/atelier-sdk-0.3.2.tgz",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },

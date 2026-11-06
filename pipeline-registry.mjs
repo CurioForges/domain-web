@@ -1,8 +1,5 @@
 const OWNER_DOMAIN = 'pipelines';
-const OWNER_PING = `${OWNER_DOMAIN}.ping`;
 const OWNER_READY = `${OWNER_DOMAIN}.consumer_ready`;
-const HEARTBEAT_INTERVAL_MS = 30_000;
-const MISSES_BEFORE_STALE = 4;
 
 function runtimeEpoch(value) {
   return typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
@@ -28,29 +25,59 @@ function validateSnapshot(data) {
   };
 }
 
-/** Receives owner-pushed pipeline declarations and keeps only the current owner epoch. */
+const isActive = owner => String(owner?.status || '').toLowerCase() === 'active';
+
+/**
+ * 管线注册表：声明的来源是管线域主动推送的 pipeline_registry_update（Durable），
+ * 存在性与代际的来源是内核 DomainStateSnapshot。两条都是推送事件，因此这里没有
+ * 定时器、没有心跳、也不产生任何探测消息。
+ */
 export class PipelineRegistry {
-  constructor(domain, {
-    heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
-    missesBeforeStale = MISSES_BEFORE_STALE,
-    getDomainState = domainId => domain.runtime.getDomain(domainId),
-  } = {}) {
+  constructor(domain) {
     this.domain = domain;
-    this.getDomainState = getDomainState;
-    this.heartbeatIntervalMs = heartbeatIntervalMs;
-    this.missesBeforeStale = missesBeforeStale;
     this.snapshot = null;
     this.lastAcceptedAt = null;
     this.lastCheckedAt = null;
     this.lastError = null;
-    this.lastOwnerEpoch = null;
-    this.lastOwnerRevision = null;
-    this.consecutiveMisses = 0;
-    this.pingHealthy = false;
-    this.ownerReady = null;
+    this.owner = null;
     this.consumerReadyKey = null;
-    this.inFlight = false;
-    this.timer = null;
+    this.replayInFlight = null;
+  }
+
+  /** 内核域状态快照（DomainStateSnapshot）到达时调用：唯一的存在性/代际来源。 */
+  onDomainStates(domains = []) {
+    const owner = (Array.isArray(domains) ? domains : []).find(item => item?.domain_id === OWNER_DOMAIN) || null;
+    this.owner = owner;
+    this.lastCheckedAt = new Date().toISOString();
+    if (!isActive(owner)) {
+      this.consumerReadyKey = null;
+      this.lastError = '管线域当前未运行';
+      return;
+    }
+    const epochMatches = Boolean(this.snapshot) && this.snapshot.owner_epoch === String(owner.instance_id);
+    if (epochMatches) {
+      this.lastError = null;
+      return;
+    }
+    // 域在当前代际是活的，但本地没有它的声明（或声明属于旧代际）：请它重放一次，幂等。
+    this.lastError = '等待管线域推送声明';
+    void this.requestReplay(owner);
+  }
+
+  async requestReplay(owner) {
+    const key = String(owner.instance_id);
+    if (this.consumerReadyKey === key || this.replayInFlight === key) return;
+    this.replayInFlight = key;
+    try {
+      await this.domain.request(OWNER_READY, 'Durable', {}, { consumer_epoch: key });
+      this.consumerReadyKey = key;
+      this.lastError = null;
+    } catch (error) {
+      this.lastError = error?.message || String(error);
+      this.consumerReadyKey = null;
+    } finally {
+      this.replayInFlight = null;
+    }
   }
 
   accept(msg) {
@@ -68,7 +95,6 @@ export class PipelineRegistry {
     }
     this.snapshot = next;
     this.lastAcceptedAt = new Date().toISOString();
-    this.consecutiveMisses = 0;
     this.lastError = null;
     return { accepted: true, owner_epoch: next.owner_epoch, revision: next.revision, pipeline_count: next.pipelines.length };
   }
@@ -81,107 +107,28 @@ export class PipelineRegistry {
     return Array.isArray(field?.options) ? structuredClone(field.options) : null;
   }
 
-  start() {
-    if (this.timer) return;
-    this.timer = setInterval(() => { void this.#probe(); }, this.heartbeatIntervalMs);
-    this.timer.unref?.();
-    void this.#probe();
-  }
+  start() {} // 保留调用点；状态由 DomainStateSnapshot 推送驱动，没有定时器。
 
   close() {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.owner = null;
+    this.consumerReadyKey = null;
   }
 
   async view() {
-    let owner = null;
-    let runtimeError = null;
-    try {
-      owner = await this.getDomainState(OWNER_DOMAIN);
-    } catch (error) {
-      runtimeError = error.message;
-    }
-    const ownerActive = String(owner?.status || '').toLowerCase() === 'active';
-    const epochMatches = ownerActive && this.snapshot?.owner_epoch === String(owner.instance_id);
-    const samePingEpoch = this.lastOwnerEpoch === this.snapshot?.owner_epoch;
-    const revisionMatches = epochMatches && samePingEpoch && Number.isSafeInteger(this.lastOwnerRevision)
-      ? this.snapshot.revision >= this.lastOwnerRevision
-      : epochMatches;
-    const fresh = this.consecutiveMisses < this.missesBeforeStale;
-    const ready = Boolean(revisionMatches && fresh && this.ownerReady !== false);
+    const owner = this.owner;
+    const ownerActive = isActive(owner);
+    const epochMatches = ownerActive && Boolean(this.snapshot) && this.snapshot.owner_epoch === String(owner.instance_id);
     return {
-      pipelines: ready ? this.snapshot.pipelines : [],
+      pipelines: epochMatches ? this.snapshot.pipelines : [],
       pipeline_registry: {
-        ready,
+        ready: epochMatches,
         owner_active: ownerActive,
         owner_epoch: ownerActive ? String(owner.instance_id) : null,
-        revision: ready ? this.snapshot.revision : null,
-        received_at: ready ? this.lastAcceptedAt : null,
+        revision: epochMatches ? this.snapshot.revision : null,
+        received_at: epochMatches ? this.lastAcceptedAt : null,
         checked_at: this.lastCheckedAt,
-        consecutive_misses: this.consecutiveMisses,
-        error: this.lastError || runtimeError || (ownerActive ? null : '管线域当前未运行'),
+        error: epochMatches ? null : (this.lastError || (ownerActive ? '等待管线域推送声明' : '管线域当前未运行')),
       },
     };
-  }
-
-  async #probe() {
-    if (this.inFlight) return;
-    this.inFlight = true;
-    this.lastCheckedAt = new Date().toISOString();
-    let pingConfirmed = false;
-    try {
-      const ping = await this.domain.request(OWNER_PING, 'Ephemeral', {}, {});
-      if (typeof ping.data?.ready !== 'boolean') throw new Error('pipelines.ping 未返回 ready 状态');
-      if (!runtimeEpoch(ping.data?.owner_epoch) || !Number.isSafeInteger(ping.data?.revision) || ping.data.revision < 1) {
-        throw new Error('pipelines.ping 未返回有效 owner_epoch/revision');
-      }
-
-      const owner = await this.getDomainState(OWNER_DOMAIN);
-      if (String(owner?.status || '').toLowerCase() !== 'active' || String(owner.instance_id) !== ping.data.owner_epoch) {
-        throw new Error('pipelines.ping 与内核运行态实例不一致');
-      }
-      pingConfirmed = true;
-      const ownerChanged = this.lastOwnerEpoch !== ping.data.owner_epoch || this.lastOwnerRevision !== ping.data.revision;
-      this.lastOwnerEpoch = ping.data.owner_epoch;
-      this.lastOwnerRevision = ping.data.revision;
-
-      if (!ping.data.ready) {
-        this.pingHealthy = true;
-        this.ownerReady = false;
-        this.consecutiveMisses = 0;
-        this.consumerReadyKey = null;
-        this.lastError = ping.data.error || '管线域尚未就绪';
-        return;
-      }
-
-      const recovered = !this.pingHealthy || this.consecutiveMisses > 0;
-      this.pingHealthy = true;
-      this.ownerReady = true;
-      this.consecutiveMisses = 0;
-      this.lastError = null;
-      if (recovered || ownerChanged) this.consumerReadyKey = null;
-
-      const web = await this.getDomainState('web');
-      if (!Number.isSafeInteger(web?.instance_id) || web.instance_id < 1) throw new Error('内核运行态尚未确认 Web 域实例');
-
-      const readyKey = `${web.instance_id}:${ping.data.owner_epoch}:${ping.data.revision}`;
-      const needsSnapshot = this.snapshot?.owner_epoch !== ping.data.owner_epoch || this.snapshot?.revision < ping.data.revision;
-      if (needsSnapshot && this.consumerReadyKey !== readyKey) {
-        await this.domain.request(OWNER_READY, 'Durable', {}, { consumer_epoch: String(web.instance_id) });
-        this.consumerReadyKey = readyKey;
-      }
-    } catch (error) {
-      this.lastError = error.message;
-      if (!pingConfirmed) {
-        this.pingHealthy = false;
-        this.consecutiveMisses += 1;
-        if (this.consecutiveMisses >= this.missesBeforeStale) this.consumerReadyKey = null;
-      } else {
-        // A ready-request failure is retried on the next successful ping; it does not mean the owner is offline.
-        this.consumerReadyKey = null;
-      }
-    } finally {
-      this.inFlight = false;
-    }
   }
 }

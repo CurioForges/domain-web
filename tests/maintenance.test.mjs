@@ -2,15 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {MaintenanceObservation} from '../maintenance-observation.mjs';
-import {latestMetrics,lifecycleCounts,messageChains,messageRateSeries,messageTypeComposition} from '../src/maintenance-model.mjs';
+import {latestMetrics,lifecycleCounts,messageChains,messageRateSeries,messageTypeComposition,kernelRateSample} from '../src/maintenance-model.mjs';
 import {resolvePageRoute} from '../src/route-manifest.mjs';
 function setup() {
   const callbacks={},queries=[];
   const domain={
     onObservation:callback=>callbacks.observation=callback,onTelemetry:callback=>callbacks.telemetry=callback,
     onNotify:callback=>callbacks.notification=callback,onLog:callback=>callbacks.log=callback,
-    observer:{query:async options=>{queries.push(options);return [{event_id:1,message_id:'msg_a',status:'Completed',timestamp:10}];}},
-    logger:{queryProgress:async()=>({progress:[{source_domain:'engines',key:'load',frac:0.3}]})},
+    queryObserver:async options=>{queries.push(options);return {events:[{event_id:1,message_id:'msg_a',status:'Completed',timestamp:10}]};},
+    queryProgress:async()=>({progress:[{source_domain:'engines',key:'load',frac:0.3}]}),
+    queryRuntime:async()=>({ledger:{sent_total:100,terminal_total:90},observations:{dropped_total:7}}),
   };
   return {view:new MaintenanceObservation(domain),domain,callbacks,queries};
 }
@@ -69,7 +70,7 @@ test('progress identity includes its source and terminal compatibility never inv
 });
 test('progress query does not overwrite newer live progress or terminal removals',async()=>{
   const {view,domain,callbacks}=setup();let finish;
-  domain.logger.queryProgress=()=>new Promise(resolve=>finish=resolve);
+  domain.queryProgress=()=>new Promise(resolve=>finish=resolve);
   const pending=view.activeProgress();callbacks.log({source_domain:'engines',key:'load',done:true});
   finish({progress:[{source_domain:'engines',key:'load',frac:.2},{source_domain:'other',key:'existing',frac:.7}]});
   const rows=(await pending).progress;
@@ -99,4 +100,23 @@ test('message chains retain missing stages and compute only observed complete du
 test('metric tags distinguish series and samples belong only to the current display window',()=>{
   const records=[{source_domain:'a',metric_name:'latency',value:1,tags:{engine:'ocr'}},{source_domain:'a',metric_name:'latency',value:2,tags:{engine:'ocr'}},{source_domain:'a',metric_name:'latency',value:3,tags:{engine:'tts'}}];
   const metrics=latestMetrics(records);assert.equal(metrics.length,2);assert.equal(metrics[1].value,2);assert.equal(metrics[1].samples,2);
+});
+
+test('kernel stats frames turn into a true per-second rate independent of the observation stream',()=>{
+  const {view,callbacks}=setup();
+  assert.deepEqual(kernelRateSample({second:10,sent:100,done:90},{second:11,sent:112,done:101},11),{second:11,sent:12,done:11,dropped:null});
+  assert.equal(kernelRateSample(null,{second:11,sent:1,done:0},11),null);
+  assert.equal(kernelRateSample({second:11,sent:1,done:0},{second:11,sent:5,done:2},11),null);
+
+  callbacks.observation({message_id:'m1',source_domain:'m0',status:'Sent',stats:{kernel_instance:'k1',sent_total:100,terminal_total:90,emitted_total:400,dropped_total:40}});
+  assert.equal(view.snapshot().kernel_rates.length,0);
+  const second=Math.floor(Date.now()/1000);
+  view.kernelCounters={...view.kernelCounters,second:second-1};
+  callbacks.observation({message_id:'m2',source_domain:'m0',status:'Sent',stats:{kernel_instance:'k1',sent_total:1000,terminal_total:960,emitted_total:4400,dropped_total:1040}});
+  const snapshot=view.snapshot();
+  const bucket=snapshot.kernel_rates.find(row=>row.second===second);
+  assert.ok(bucket&&bucket.sent>0);
+  assert.equal(snapshot.kernel_counters.dropped,1040);
+  assert.equal(snapshot.kernel_counters.emitted,4400);
+  view.close();
 });

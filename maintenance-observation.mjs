@@ -1,4 +1,5 @@
 import {SseChannel} from './sse-channel.mjs';
+import {kernelRateSample} from './src/maintenance-model.mjs';
 
 const STATE_EVENTS=new Set(['DomainStateSnapshot','DomainStatusChanged']);
 const TERMINAL_PROGRESS=new Set(['completed','failed','cancelled']);
@@ -30,9 +31,9 @@ export class MaintenanceObservation {
     this.messages=new DisplayWindow(240,48*1024);
     this.telemetry=new DisplayWindow(100,20*1024);
     this.notifications=new DisplayWindow(50,20*1024);
-    this.messageRates=new Map();this.sentMessages=new Map();this.lastRatePruneSecond=0;
-    this.progress=new Map();this.progressRevision=0;this.progressMutations=new Map();
+    this.messageRates=new Map();this.sentMessages=new Map();this.lastRatePruneSecond=0;this.kernelRates=new Map();this.kernelCounters=null;    this.progress=new Map();this.progressRevision=0;this.progressMutations=new Map();
     domain.onObservation(event=>{
+      if(event?.stats) this.acceptStats(event.stats);
       if(!event?.message_id||STATE_EVENTS.has(event.message_type)) return;
       this.messages.push(messageRecord(event));
       if(String(event.status||'').replaceAll('_','').toLowerCase()==='sent'){
@@ -69,6 +70,34 @@ export class MaintenanceObservation {
       this.acceptProgress(record);this.changed();
     }});
   }
+  acceptStats(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    // 内核重启会让累计计数归零：换实例即重置基线，避免把归零算成负增量。
+    if (payload.kernel_instance && this.kernelInstance && payload.kernel_instance !== this.kernelInstance) {
+      this.kernelRates.clear();
+      this.kernelCounters = null;
+    }
+    if (payload.kernel_instance) this.kernelInstance = payload.kernel_instance;
+    const current = {
+      second: Math.floor(Date.now() / 1000),
+      sent: Number(payload.sent_total),
+      done: Number(payload.terminal_total),
+      emitted: Number(payload.emitted_total),
+      dropped: Number(payload.dropped_total),
+    };
+    if (!Number.isFinite(current.sent) || !Number.isFinite(current.done)) return;
+    const sample = kernelRateSample(this.kernelCounters, current, current.second);
+    this.kernelCounters = { ...current, received_at: Date.now() };
+    if (sample) {
+      this.kernelRates.delete(sample.second);
+      this.kernelRates.set(sample.second, sample);
+      const oldest = sample.second - 120;
+      for (const second of this.kernelRates.keys()) if (second < oldest) this.kernelRates.delete(second);
+      while (this.kernelRates.size > 120) this.kernelRates.delete(this.kernelRates.keys().next().value);
+    }
+    this.changed();
+  }
+
   acceptProgress(record) {
     const key=JSON.stringify([record.source_domain||'',record.key]);
     // done is terminal compatibility only, never evidence of success.
@@ -85,11 +114,11 @@ export class MaintenanceObservation {
     this.timer.unref?.();
   }
   snapshot() {
-    return {started_at:this.startedAt,revision:this.revision,messages:this.messages.values(),message_rates:[...this.messageRates].map(([key,count])=>{const [second,source_domain]=JSON.parse(key);return {second,source_domain,count};}),progress:[...this.progress.values()],telemetry:this.telemetry.values(),notifications:this.notifications.values()};
+    return {started_at:this.startedAt,revision:this.revision,messages:this.messages.values(),message_rates:[...this.messageRates].map(([key,count])=>{const [second,source_domain]=JSON.parse(key);return {second,source_domain,count};}),kernel_rates:[...this.kernelRates.values()],kernel_counters:this.kernelCounters,progress:[...this.progress.values()],telemetry:this.telemetry.values(),notifications:this.notifications.values()};
   }
   async activeProgress() {
     const revision=this.progressRevision;
-    const result=await this.domain.logger.queryProgress();
+    const result=await this.domain.queryProgress();
     // Merge untouched keys while retaining newer updates and terminal tombstones.
     // If the bounded mutation window was exceeded, retain the live window instead.
     if(this.progressRevision-revision<=160){
@@ -108,7 +137,7 @@ export class MaintenanceObservation {
     if(!Number.isInteger(limit)||limit<1||limit>500) throw Object.assign(new Error('limit 必须在 1–500 之间'),{httpStatus:400});
     const options={limit};
     for(const key of ['message_id','target','source_domain']) if(params.get(key)) options[key]=params.get(key);
-    const events=await this.domain.observer.query(options);
+    const events=(await this.domain.queryObserver(options))?.events??[];
     const window=new DisplayWindow(500,96*1024);
     for(const event of events) if(event?.message_id&&!STATE_EVENTS.has(event.message_type)) window.push(messageRecord(event));
     return {events:window.values(),source:'kernel.observer',queried_at:Date.now(),scope:'bounded_recent_memory'};

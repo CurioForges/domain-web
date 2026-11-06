@@ -33,17 +33,11 @@ let assemblySnapshot = null;
 let assemblyQuery = null;
 let assemblyGeneration = 0;
 const logs = new KernelObservation(domain, {
-  getDomainSnapshot: () => latestDomainSnapshot || rememberDomainSnapshot(domain.observer?.domainStates),
+  getDomainSnapshot: () => latestDomainSnapshot,
 });
 const maintenance = new MaintenanceObservation(domain);
-const pipelineRegistry = new PipelineRegistry(domain, {
-  // Pipeline declarations and owner readiness use the latest complete Kernel
-  // state mirror; ordinary settings/data requests must not query Runtime again.
-  getDomainState: domainId => {
-    const snapshot = latestDomainSnapshot || rememberDomainSnapshot(domain.observer?.domainStates);
-    return snapshot?.domains.find(item => item.domain_id === domainId) || null;
-  },
-});
+// 管线注册表只接收两类推送：管线域的声明（pipeline_registry_update）与内核的域状态快照。
+const pipelineRegistry = new PipelineRegistry(domain);
 function inspectPipelineJob(jobId, stepName) {
   const data = { view: 'job', job_id: jobId };
   if (typeof stepName === 'string' && stepName.trim()) data.step_name = stepName.trim();
@@ -93,7 +87,7 @@ async function readAssemblySnapshot() {
   if (assemblyQuery?.generation === assemblyGeneration) return assemblyQuery.promise;
   const generation = assemblyGeneration;
   const promise = (async () => {
-    const runtimeSnapshot = await domain.runtime.query();
+    const runtimeSnapshot = await domain.queryRuntime();
     const runtime = runtimeSnapshot.domains;
     const result = {
       source: 'kernel.runtime',
@@ -117,6 +111,7 @@ domain.onObservation(event => {
   if (event?.message_type !== 'DomainStateSnapshot') return;
   const previous = latestDomainSnapshot;
   const snapshot = rememberDomainSnapshot(event.details);
+  if (snapshot) pipelineRegistry.onDomainStates(snapshot.domains);
   if (snapshot) {
     if (domainTopology(previous) !== domainTopology(snapshot)) invalidateAssemblySnapshot();
     events.publish('runtime', snapshot);
@@ -124,7 +119,7 @@ domain.onObservation(event => {
 });
 // Only the explicit developer probe needs receipt SSE. All RPC result data remains private to HTTP.
 domain.onReceipt(frame => {if(frame.message_type==='ComponentProbe')events.publish('receipt',frame);});
-domain.runAsync({onStart:async()=>{await pipelineRegistry.start();await listen();},onClose:cleanup}).catch(error=>{process.stderr.write(String(error));process.exitCode=1;cleanup();});
+domain.runAsync({onStart:async()=>{await pipelineRegistry.start();await listen();await domain.subscribeObserver();await domain.subscribeLogs();await domain.subscribeTelemetry();await domain.subscribeNotify();},onClose:cleanup}).catch(error=>{process.stderr.write(String(error));process.exitCode=1;cleanup();});
 async function body(req,maxBytes=16384) { let text = ''; for await (const chunk of req) { text += chunk; if (Buffer.byteLength(text) > maxBytes) throw new Error(`请求超过 ${maxBytes/1024} KB`); } return JSON.parse(text || '{}'); }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.wav': 'audio/wav', '.mp4':'video/mp4', '.vtt':'text/vtt', '.srt':'application/x-subrip', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.png':'image/png' };
 const artifactFields = ['final_video','orig_video','target_subtitle','source_subtitle','orig_target_subtitle','orig_source_subtitle','cover_image','cover_image_4_3','cover_image_1_1','cover_image_3_4','orig_cover'];
@@ -157,8 +152,8 @@ const server = http.createServer(async (req, res) => {
     if(req.method==='GET' && url.pathname==='/api/maintenance/progress')return json(res,200,await maintenance.activeProgress());
     if(req.method==='GET' && url.pathname==='/api/terms'){
       const [termsResult,handlersResult]=await Promise.allSettled([
-        domain.storageQueryAsync({domain:'pipelines',category:'pipelines_glossary_terms',limit:2000}),
-        domain.registry.queryHandlers({domain:'pipelines',includeInactive:false}),
+        domain.storageQuery({domain:'pipelines',category:'pipelines_glossary_terms',limit:2000}),
+        domain.queryHandlers({domain:'pipelines',include_inactive:false}),
       ]);
       if(termsResult.status==='rejected')throw termsResult.reason;
       const query=termsResult.value?.data??termsResult.value;
@@ -186,15 +181,31 @@ const server = http.createServer(async (req, res) => {
       if(typeof input.target!=='string'||!input.target.includes('.'))throw new Error('请提供完整处理器地址');
       if(!['Durable','Volatile','Ephemeral'].includes(input.message_type))throw new Error('无效消息类型');
       for(const key of ['params','data'])if(!input[key]||typeof input[key]!=='object'||Array.isArray(input[key]))throw new Error(`${key} 必须是 JSON 对象`);
+      // 目标域是否存在只看内核元数据：域没运行时直接拒绝，不发出任何业务消息，
+      // 因此不会产生 target_invalid 回执，也不污染观察流。
+      // 目标域是否存在只问内核元数据；域没运行时直接拒绝，不发出任何业务消息。
+      const owner=input.target.split('.',1)[0];
+      if(owner!=='kernel'){
+        const info=await domain.queryRuntime({domain:owner}).catch(()=>null);
+        if(info){
+          const status=String(info.domain?.status||'').toLowerCase();
+          if(status!=='active'){
+            return json(res,409,{error:`目标域未运行：${owner}`,status:'domain_not_running',domain:owner});
+          }
+        }
+      }
       const message_id=await domain.send(input.target,input.message_type,input.params,input.data);
       return json(res,200,{message_id,target:input.target,status:'sent'});
     }
     if(req.method==='POST' && url.pathname==='/api/handler-result'){
       const input=await body(req);
       if(typeof input.message_id!=='string'||typeof input.timeout!=='number'||!Number.isFinite(input.timeout)||input.timeout<=0||input.timeout>86400)throw new Error('请提供消息 ID 和 0～86400 秒范围内的等待时间');
-      const abort=new AbortController();
-      const disconnected=()=>{if(!res.writableEnded)abort.abort();};res.on('close',disconnected);
-      try{return json(res,200,{receipt:await domain.waitResult(input.message_id,{timeout:input.timeout,signal:abort.signal})});}
+      // 0.3.0 的 waitResult 只接受 timeout，没有 signal：客户端断开时用本地竞速
+      // 结束等待，避免浏览器已经走了、域还在空等满 timeout。
+      const gate=new AbortController();
+      const disconnected=()=>{if(!res.writableEnded)gate.abort();};res.on('close',disconnected);
+      const cancelled=new Promise((_,reject)=>{gate.signal.addEventListener('abort',()=>{const error=new Error('等待已取消：客户端断开');error.status='cancelled';reject(error);},{once:true});});
+      try{return json(res,200,{receipt:await Promise.race([domain.waitResult(input.message_id,{timeout:input.timeout}),cancelled])});}
       catch(error){return json(res,error.status==='timeout'?504:400,{error:error.message,status:error.status||'error',message_id:input.message_id,data:error.data??null});}
       finally{res.off('close',disconnected);}
     }
@@ -217,12 +228,12 @@ const server = http.createServer(async (req, res) => {
       let result;
       if(input.action==='update'){
         // Lifecycle actions identify the domain only; the kernel owns its process specification.
-        result=await domain.supervisor.update(targetDomain);
+        result=await domain.supervisorUpdate(targetDomain);
       }else if(input.action==='start'){
         // The kernel reuses the complete saved DomainProcessSpec, including env.
-        result=await domain.supervisorStartAsync({domain:targetDomain});
+        result=await domain.supervisorStart(targetDomain);
       }else{
-        result=await domain.supervisor[input.action](targetDomain);
+        result=input.action==='stop'?await domain.supervisorStop(targetDomain):await domain.supervisorRestart(targetDomain);
       }
       invalidateAssemblySnapshot();
       return json(res,200,{result});
@@ -289,10 +300,10 @@ const server = http.createServer(async (req, res) => {
         ['jobs',()=>request('scheduler.list','Ephemeral')],
         ['publish_tasks',()=>request('publishers.tasks','Ephemeral',{}, {kind:'publish',limit:500})],
         ['allocations',()=>request('daemons.schedule_pending','Ephemeral')],
-        ['bindings',()=>domain.storageQueryAsync({domain:'scheduler',category:'scheduler_channel_targets',limit:500})],
-        ['terms',()=>domain.storageQueryAsync({domain:'pipelines',category:'pipelines_glossary_terms',limit:2000})],
-        ['term_handlers',()=>domain.registry.queryHandlers({domain:'pipelines',includeInactive:false})],
-        ['profile',()=>domain.storageQueryAsync({domain:'daemons',category:'daemons_profile',limit:20})],
+        ['bindings',()=>domain.storageQuery({domain:'scheduler',category:'scheduler_channel_targets',limit:500})],
+        ['terms',()=>domain.storageQuery({domain:'pipelines',category:'pipelines_glossary_terms',limit:2000})],
+        ['term_handlers',()=>domain.queryHandlers({domain:'pipelines',include_inactive:false})],
+        ['profile',()=>domain.storageQuery({domain:'daemons',category:'daemons_profile',limit:20})],
         ['settings',async()=>{const pipelineSnapshot=await pipelineRegistry.view();return listSettings(domain,{resolveOptionsRef:ref=>pipelineRegistry.optionsFor(ref,pipelineSnapshot.pipelines)});}],
       ];
       const settled=await Promise.allSettled(requests.map(([,load])=>load()));
@@ -361,9 +372,9 @@ const server = http.createServer(async (req, res) => {
       return json(res,200,{jobs:cards,pipelines:pipelineSnapshot.pipelines,pipeline_registry:pipelineSnapshot.pipeline_registry,videos,metadata_error,inspection,selection_job_id:selected,source:{jobs:'scheduler.list',pipelines:'pipelines.pipeline_registry_update',videos:'daemons.videos'}});
     }
     if(req.method==='GET' && url.pathname==='/api/handlers'){
-      const options={includeInactive:url.searchParams.get('include_inactive')==='true'};
+      const options={include_inactive:url.searchParams.get('include_inactive')==='true'};
       for(const key of ['domain','target','handler'])if(url.searchParams.has(key))options[key]=url.searchParams.get(key);
-      const result=await domain.registry.queryHandlers(options);
+      const result=await domain.queryHandlers(options);
       return json(res,200,{...result,source:'kernel.registry',queried_at:new Date().toISOString()});
     }
     if(req.method==='GET' && url.pathname==='/api/logs/state')return json(res,200,await logs.state());
@@ -376,12 +387,12 @@ const server = http.createServer(async (req, res) => {
     if(req.method==='GET' && url.pathname==='/api/assembly'){
       return json(res,200,await readAssemblySnapshot());
     }
-    if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { ok: true, domain: 'web', transport: 'anonymous-pipes', mode: 'component-showcase' });
+    if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { ok: true, domain: 'web', transport: 'named-endpoints', mode: 'component-showcase' });
     if (req.method === 'GET' && url.pathname === '/api/events') {
       const topics=eventTopics(url.searchParams);
       if(!events.connect(req,res,topics))return;
       if(topics.has('runtime')){
-        const current=latestDomainSnapshot||rememberDomainSnapshot(domain.observer?.domainStates);
+        const current=latestDomainSnapshot;
         if(current)events.send(res,'runtime',current);
       }
       return;

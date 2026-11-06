@@ -310,6 +310,14 @@ export function SchedulerStatisticsCard() {
         });
       }
     } catch (reason) {
+      if (reason?.status === 'domain_not_running') {
+        // 域没运行是"尚未启动"，不是错误；调度器起来后元数据会驱动重试。
+        if (mounted.current && sequence === breakdownSequence.current) {
+          setStartupWaiting(true);
+          setReadinessError('');
+        }
+        return;
+      }
       if (mounted.current && sequence === breakdownSequence.current) {
         setReadinessError(`检查 Scheduler 就绪状态失败：${reason.message || String(reason)}`);
       }
@@ -336,7 +344,12 @@ export function SchedulerStatisticsCard() {
       readiness = await invokeHandler('scheduler.ping', {}, 'Ephemeral', 20);
     } catch (reason) {
       if (mounted.current && sequence === fullSequence.current) {
-        setReadinessError(`检查 Scheduler 就绪状态失败：${reason.message || String(reason)}`);
+        if (reason?.status === 'domain_not_running') {
+          setStartupWaiting(true);
+          setReadinessError('');
+        } else {
+          setReadinessError(`检查 Scheduler 就绪状态失败：${reason.message || String(reason)}`);
+        }
         setLoading(EMPTY_LOADING);
         setRefreshing(false);
       }

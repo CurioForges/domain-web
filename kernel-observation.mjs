@@ -1,7 +1,7 @@
 import {SseChannel} from './sse-channel.mjs';
 // Web presentation of native SDK facilities; no HTTP upstream or IPC implementation.
 export class KernelObservation {
-  constructor(domain, { getDomainSnapshot = () => domain.runtime.query() } = {}) {
+  constructor(domain, { getDomainSnapshot = () => ({domains: []}) } = {}) {
     this.domain=domain;this.channel=new SseChannel('kernel-sdk-log-stream connected');
     this.getDomainSnapshot=getDomainSnapshot;
     this.auditInstanceId=null;this.auditAttemptInstanceId=null;this.auditAttemptAt=0;this.auditError=null;this.executions=null;
@@ -46,15 +46,15 @@ export class KernelObservation {
       if(!Number.isSafeInteger(beforeId)||beforeId<1)throw Object.assign(new Error('before_id 必须是正的安全整数'),{httpStatus:400});
     }
     const [history,progress]=await Promise.all([
-      this.domain.queryLogsAsync({limit,...(beforeId===undefined?{}:{beforeId})}),
-      this.domain.queryProgressAsync(),
+      this.domain.queryLogs({limit,...(beforeId===undefined?{}:{before_id:beforeId})}),
+      this.domain.queryProgress(),
     ]);
     return {logs:history.logs,active_progress:progress.progress,meta:{source:'kernel.hub_logs',transport:'sdk',limit,total:history.total,loaded:history.logs.length,has_more:history.has_more,next_before_id:history.next_before_id}};
   }
   async stream(req,res) {
     // Attach before reading current progress so updates during the snapshot are retained.
     if(!this.channel.connect(req,res))return;
-    try{const state=await this.domain.queryProgressAsync();for(const row of state.progress)if(!this.channel.send(res,'',row))break;}
+    try{const state=await this.domain.queryProgress();for(const row of state.progress)if(!this.channel.send(res,'',row))break;}
     catch{this.channel.disconnect(res);}
   }
   close(){this.channel.close();}

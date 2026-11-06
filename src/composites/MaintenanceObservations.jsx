@@ -16,6 +16,12 @@ export function MaintenanceObservations({snapshot={messages:[],message_rates:[],
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(timer);},[]);
   const sources=useMemo(()=>[...new Set([...snapshot.messages,...snapshot.progress,...snapshot.telemetry,...snapshot.notifications].map(row=>row.source_domain).filter(Boolean))].sort(),[snapshot]);
   const rates=useMemo(()=>messageRateSeries(snapshot.message_rates||[],now,60,source),[snapshot.message_rates,now,source]);
+  // 速率以内核累计计数为准（观察流有损，只用来展示样本与丢弃量）。
+  const kernelRates=useMemo(()=>messageRateSeries((snapshot.kernel_rates||[]).map(row=>({second:row.second,source_domain:'kernel',count:row.sent})),now,60,''),[snapshot.kernel_rates,now]);
+  const kernelDone=useMemo(()=>messageRateSeries((snapshot.kernel_rates||[]).map(row=>({second:row.second,source_domain:'kernel',count:row.done})),now,60,''),[snapshot.kernel_rates,now]);
+  const droppedTotal=Number.isFinite(Number(snapshot.kernel_counters?.dropped))?Number(snapshot.kernel_counters.dropped):null;
+  const emittedTotal=Number.isFinite(Number(snapshot.kernel_counters?.emitted))?Number(snapshot.kernel_counters.emitted):null;
+  const sampleCoverage=(emittedTotal===null||!emittedTotal)?null:Math.max(0,1-(droppedTotal||0)/emittedTotal);
   const lifecycle=useMemo(()=>lifecycleCounts(snapshot.messages,source),[snapshot.messages,source]);
   const types=useMemo(()=>messageTypeComposition(snapshot.messages,source),[snapshot.messages,source]);
   const visibleProgress=snapshot.progress.filter(row=>!source||row.source_domain===source);
@@ -24,27 +30,27 @@ export function MaintenanceObservations({snapshot={messages:[],message_rates:[],
   const metrics=latestMetrics(telemetry);
   const notifications=snapshot.notifications.filter(row=>!source||row.source_domain===source);
   const severities=Object.fromEntries(SEVERITIES.map(level=>[level,notifications.filter(row=>String(row.severity||'').toLowerCase()===level).length]));
-  const maxRate=Math.max(1,...rates.buckets.map(bucket=>bucket.count));
+  const maxRate=Math.max(1,...kernelRates.buckets.map(bucket=>bucket.count));
   const lifecycleTotal=Object.values(lifecycle).reduce((sum,count)=>sum+count,0);
-  const chartDescription=rates.buckets.map(bucket=>`${time(bucket.second*1000)} ${bucket.count}条`).join('，');
+  const chartDescription=kernelRates.buckets.map(bucket=>`${time(bucket.second*1000)} ${bucket.count}条`).join('，');
 
   return <Panel className="maintenance-observations maintenance-dashboard">
-    <header className="maintenance-heading"><div><h2>运行统计</h2><p>按内核观察流汇总域间消息、活动进度、遥测样本与通知；此处不展开原始事件。</p></div><Badge tone={connection==='live'?'success':'warning'}>{connection==='live'?'观察流已连接':connection==='reconnecting'?'正在重连 · 保留当前统计':'正在连接观察流'}</Badge></header>
-    <div className="maintenance-dashboard-filter"><Field label="来源域"><Select value={source} options={[{value:'',label:'全部来源'},...sources.map(value=>({value,label:value}))]} onChange={event=>setSource(event.target.value)}/></Field><span>统计随实时观察流更新 · 无后台轮询</span></div>
+    <header className="maintenance-heading"><div><h2>运行统计</h2><p>投递速率来自内核累计计数；消息生命周期、活动进度、遥测与通知来自有界的观察流副本。</p></div><Badge tone={connection==='live'?'success':'warning'}>{connection==='live'?'观察流已连接':connection==='reconnecting'?'正在重连 · 保留当前统计':'正在连接观察流'}</Badge></header>
+    <div className="maintenance-dashboard-filter"><Field label="来源域"><Select value={source} options={[{value:'',label:'全部来源'},...sources.map(value=>({value,label:value}))]} onChange={event=>setSource(event.target.value)}/></Field><span>速率来自内核累计计数（每秒采样） · 明细来自观察流</span></div>
 
     <section className="maintenance-rate-section">
-      <header><div><h3>每秒消息数量</h3><p>按 Sent 阶段计数，每个消息 ID 在统计窗口中只计一次</p></div><strong>{number(rates.current)} <small>条 / 秒</small></strong></header>
+      <header><div><h3>每秒投递消息数</h3><p>内核累计计数（sent_total）逐秒差值；观察流有损，只作明细</p></div><strong>{number(kernelRates.current)} <small>条 / 秒</small></strong></header>
       <div className="maintenance-rate-chart" role="img" aria-label={`最近60秒每秒发送消息数：${chartDescription}`}>
-        {rates.buckets.map(bucket=><span key={bucket.second} className="maintenance-rate-bar" title={`${time(bucket.second*1000)} · ${number(bucket.count)} 条`}><i style={{height:bucket.count?`${Math.max(3,bucket.count/maxRate*100)}%`:'0%'}}/></span>)}
+        {kernelRates.buckets.map(bucket=><span key={bucket.second} className="maintenance-rate-bar" title={`${time(bucket.second*1000)} · ${number(bucket.count)} 条`}><i style={{height:bucket.count?`${Math.max(3,bucket.count/maxRate*100)}%`:'0%'}}/></span>)}
       </div>
-      {!rates.total&&<span className="maintenance-rate-empty">最近 60 秒没有观察到已发送消息</span>}
+      {!kernelRates.total&&<span className="maintenance-rate-empty">最近 60 秒没有内核投递计数</span>}
       <div className="maintenance-rate-axis"><span>60 秒前</span><span>40 秒前</span><span>20 秒前</span><span>当前</span></div>
     </section>
 
     <div className="maintenance-stat-tiles">
-      <article><span>本秒发送</span><strong>{number(rates.current)}</strong><small>每秒一个时间桶</small></article>
-      <article><span>最近 60 秒</span><strong>{number(rates.total)}</strong><small>已发送消息</small></article>
-      <article><span>峰值速率</span><strong>{number(rates.peak)}</strong><small>条 / 秒</small></article>
+      <article><span>本秒投递</span><strong>{number(kernelRates.current)}</strong><small>内核累计计数差值</small></article>
+      <article><span>最近 60 秒</span><strong>{number(kernelRates.total)}</strong><small>已投递消息（内核计数）</small></article>
+      <article><span>峰值速率</span><strong>{number(kernelRates.peak)}</strong><small>条 / 秒</small></article>
       <article><span>活动进度</span><strong>{number(visibleProgress.length)}</strong><small>{number(waiting)} 项等待中</small></article>
     </div>
 
@@ -76,6 +82,6 @@ export function MaintenanceObservations({snapshot={messages:[],message_rates:[],
         </div>
       </section>
     </div>
-    <footer className="maintenance-stat-footnote">消息速率窗口为最近 60 秒；生命周期、遥测、通知与进度数字均来自有界实时副本。域没有上报的数据不会生成推测值。</footer>
+    <footer className="maintenance-stat-footnote">消息速率来自内核累计计数（每秒采样），窗口最近 60 秒；观察流样本 {number(rates.current)}/秒，已丢弃 {droppedTotal===null?'未知':number(droppedTotal)} 条，样本覆盖率 {sampleCoverage===null?'未知':`${(sampleCoverage*100).toFixed(1)}%`}（订阅缓冲 64 深，消费不及时即丢）。生命周期、遥测、通知与进度数字均来自有界实时副本。域没有上报的数据不会生成推测值。</footer>
   </Panel>;
 }

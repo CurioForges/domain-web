@@ -41,6 +41,15 @@ export function messageRateSeries(records=[],now=Date.now(),seconds=60,source=''
   return {buckets,total,current:buckets.at(-1)?.count||0,peak:Math.max(0,...buckets.map(bucket=>bucket.count))};
 }
 
+// 内核累计计数的一秒采样：差值才是真实投递速率，不依赖有损的观察流。
+export function kernelRateSample(previous,current,second) {
+  if(!previous||!current||!Number.isInteger(second))return null;
+  const span=second-previous.second;
+  if(!(span>0))return null;
+  const delta=key=>Math.max(0,Math.round(((Number(current[key])||0)-(Number(previous[key])||0))/span));
+  return {second,sent:delta('sent'),done:delta('done'),dropped:Number.isFinite(current.dropped)?current.dropped:null};
+}
+
 export function lifecycleCounts(events=[],source='') {
   const counts={sent:0,received:0,started:0,completed:0,targetinvalid:0,executionfailed:0};
   for(const chain of messageChains(events)){
