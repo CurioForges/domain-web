@@ -40,8 +40,10 @@ export class PipelineRegistry {
     this.lastCheckedAt = null;
     this.lastError = null;
     this.owner = null;
+    this.instanceKey = null;
     this.fetchInFlight = null;
     this.lastFetchAt = 0;
+    this.lastFetchKey = null;
   }
 
   /** 内核域状态快照（DomainStateSnapshot）到达时调用：唯一的存在性/代际来源。 */
@@ -53,21 +55,24 @@ export class PipelineRegistry {
       this.lastError = '管线域当前未运行';
       return;
     }
-    const epochMatches = Boolean(this.snapshot) && this.snapshot.owner_epoch === String(owner.instance_id);
-    if (epochMatches) {
+    // 只关心"内核认为的当前实例"有没有变；声明本身属于哪个代际不参与就绪判定。
+    const instanceKey = String(owner.instance_id);
+    if (this.snapshot && this.instanceKey === instanceKey) {
       this.lastError = null;
       return;
     }
-    // 域已上线但没有当前代际的声明：直接向它取值（一次请求），后续变更仍由它推送。
-    this.lastError = '等待管线域推送声明';
+    this.lastError = this.snapshot ? null : '等待管线域推送声明';
     void this.requestDeclaration(owner);
   }
 
   async requestDeclaration(owner) {
     const key = String(owner.instance_id);
     const now = Date.now();
-    if (this.fetchInFlight === key || (this.lastFetchAt && now - this.lastFetchAt < 1000)) return;
+    // 同一实例 1 秒内只取一次（防抖）；实例变化则立即取，不受防抖影响。
+    if (this.fetchInFlight === key) return;
+    if (this.lastFetchKey === key && this.lastFetchAt && now - this.lastFetchAt < 1000) return;
     this.fetchInFlight = key;
+    this.lastFetchKey = key;
     this.lastFetchAt = now;
     try {
       // 一次请求直接取回声明，不依赖"重放后再推送"的二次往返。
@@ -75,7 +80,7 @@ export class PipelineRegistry {
       const payload = receipt?.data || {};
       const pipelines = Array.isArray(payload.pipelines) ? payload.pipelines : [];
       const revision = Number.isSafeInteger(payload.revision) && payload.revision > 0 ? payload.revision : 1;
-      // 代际以内核域快照为准；管线域自己的 owner_epoch 也应当与它一致（260c78e 已校准）。
+      this.instanceKey = key;
       this.accept({ data: { owner_epoch: key, revision, pipelines } });
       this.lastError = null;
     } catch (error) {
@@ -88,20 +93,18 @@ export class PipelineRegistry {
   accept(msg) {
     const next = validateSnapshot(msg.data);
     const current = this.snapshot;
-    if (current && current.owner_epoch !== next.owner_epoch && Number(next.owner_epoch) < Number(current.owner_epoch)) {
-      return { accepted: false, reason: 'stale_owner_epoch', owner_epoch: current.owner_epoch, revision: current.revision };
+    // 代际只用于"是否需要刷新"的本地判断；声明本身按 revision 单调接收，不做跨代际匹配。
+    if (current && next.revision < current.revision) {
+      return { accepted: false, reason: 'stale_revision', revision: current.revision };
     }
-    if (current && current.owner_epoch === next.owner_epoch && next.revision < current.revision) {
-      return { accepted: false, reason: 'stale_revision', owner_epoch: current.owner_epoch, revision: current.revision };
-    }
-    if (current && current.owner_epoch === next.owner_epoch && next.revision === current.revision) {
-      if (JSON.stringify(current.pipelines) !== JSON.stringify(next.pipelines)) throw new Error('同一 owner_epoch/revision 的管线声明内容不一致');
-      return { accepted: true, duplicate: true, owner_epoch: current.owner_epoch, revision: current.revision };
+    if (current && next.revision === current.revision) {
+      if (JSON.stringify(current.pipelines) !== JSON.stringify(next.pipelines)) throw new Error('同一 revision 的管线声明内容不一致');
+      return { accepted: true, duplicate: true, revision: current.revision };
     }
     this.snapshot = next;
     this.lastAcceptedAt = new Date().toISOString();
     this.lastError = null;
-    return { accepted: true, owner_epoch: next.owner_epoch, revision: next.revision, pipeline_count: next.pipelines.length };
+    return { accepted: true, revision: next.revision, pipeline_count: next.pipelines.length };
   }
 
   optionsFor(reference, pipelines = this.snapshot?.pipelines || []) {
@@ -122,17 +125,18 @@ export class PipelineRegistry {
   async view() {
     const owner = this.owner;
     const ownerActive = isActive(owner);
-    const epochMatches = ownerActive && Boolean(this.snapshot) && this.snapshot.owner_epoch === String(owner.instance_id);
+    // 就绪只取决于两件事：域在线 + 手里有声明。声明属于哪个代际不参与判定。
+    const ready = ownerActive && Boolean(this.snapshot);
     return {
-      pipelines: epochMatches ? this.snapshot.pipelines : [],
+      pipelines: ready ? this.snapshot.pipelines : [],
       pipeline_registry: {
-        ready: epochMatches,
+        ready,
         owner_active: ownerActive,
         owner_epoch: ownerActive ? String(owner.instance_id) : null,
-        revision: epochMatches ? this.snapshot.revision : null,
-        received_at: epochMatches ? this.lastAcceptedAt : null,
+        revision: ready ? this.snapshot.revision : null,
+        received_at: ready ? this.lastAcceptedAt : null,
         checked_at: this.lastCheckedAt,
-        error: epochMatches ? null : (this.lastError || (ownerActive ? '等待管线域推送声明' : '管线域当前未运行')),
+        error: ready ? null : (this.lastError || (ownerActive ? '等待管线域推送声明' : '管线域当前未运行')),
       },
     };
   }
