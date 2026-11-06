@@ -72,9 +72,14 @@ export function mergeLogs(map,incoming,origin,capacity=2000){
   const removed=Math.max(0,sorted.length-capacity);for(const [key] of sorted.slice(0,removed))map.delete(key);
   return {rows:sorted.slice(removed).map(([,row])=>row),removed};
 }
+// 内核与 SDK 存的是小写级别（info/warn/error），界面选项是大写；WARN 与 WARNING 视为同一级。
+const LEVEL_ALIAS={WARN:'WARNING',ERR:'ERROR',CRIT:'CRITICAL',FATAL:'CRITICAL'};
+export const normalizeLevel=value=>{const upper=String(value||'').trim().toUpperCase();return LEVEL_ALIAS[upper]||upper;};
+
 export function filterLogs(rows,{level='',source='',layer='',component='',query=''}){
   const needle=query.trim().toLowerCase();
-  return rows.filter(row=>(!level||row.level===level)&&(!source||(row.source_domain||'unknown')===source)&&(!layer||row.layer===layer)&&(!component||row.component===component)&&(!needle||[row.source_domain,row.message,row.phase,row.layer,row.component].join(' ').toLowerCase().includes(needle)));
+  const wantedLevel=normalizeLevel(level);
+  return rows.filter(row=>(!wantedLevel||normalizeLevel(row.level)===wantedLevel)&&(!source||(row.source_domain||'unknown')===source)&&(!layer||row.layer===layer)&&(!component||row.component===component)&&(!needle||[row.source_domain,row.message,row.phase,row.layer,row.component].join(' ').toLowerCase().includes(needle)));
 }
 export function phaseInfo(phase=''){
   const match=phase.match(/^(?:([^:]+):)?(start|finish|fail|cancel|interrupted)(?::(.+))?$/);

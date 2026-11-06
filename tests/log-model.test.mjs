@@ -45,3 +45,16 @@ test('origin distinguishes otherwise identical records and supports unknown hist
   assert.equal(filterLogs(result.rows,{source:'engines'}).length,1);
   assert.equal(filterLogs(result.rows,{source:'unknown'}).length,1);
 });
+
+test('level filtering is case-insensitive: kernel stores lowercase levels from the SDK',()=>{
+  const rows=[
+    {id:1,ts:1,level:'info',source_domain:'web',message:'a'},
+    {id:2,ts:2,level:'warn',source_domain:'web',message:'b'},
+    {id:3,ts:3,level:'error',source_domain:'web',message:'c'},
+  ];
+  assert.equal(filterLogs(rows,{level:'INFO'}).length,1);
+  assert.equal(filterLogs(rows,{level:'WARNING'}).length,1);
+  assert.equal(filterLogs(rows,{level:'ERROR'}).length,1);
+  assert.equal(filterLogs(rows,{level:'WARN'}).length,1);
+  assert.equal(filterLogs(rows,{level:''}).length,3);
+});

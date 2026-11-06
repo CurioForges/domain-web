@@ -69,6 +69,7 @@ export default function LogsPage() {
   const [followLatest, setFollowLatest] = useState(true);
   const [selected, setSelected] = useState(null);
   const [expanded, setExpanded] = useState(() => new Map());
+  const filtersRef = useRef({ level: '', source: '', component: '', keyword: '' });
   const [source, setSource] = useState('');
   const [level, setLevel] = useState('');
   const [component, setComponent] = useState('');
@@ -99,6 +100,17 @@ export default function LogsPage() {
     setRows(previous => sameRows(previous, result.rows) ? previous : result.rows);
   }, []);
 
+  const buildLogParams = useCallback(extra => {
+    const params = new URLSearchParams(extra);
+    const { level, source, component } = filtersRef.current;
+    if (level) params.set('level', level);
+    if (source) params.set('source_domain', source);
+    if (component) params.set('component', component);
+    const { keyword } = filtersRef.current;
+    if (keyword) params.set('keyword', keyword);
+    return params;
+  }, []);
+
   const loadHistory = useCallback(async () => {
     historyRequest.current.controller?.abort();
     const controller = new AbortController();
@@ -107,7 +119,7 @@ export default function LogsPage() {
     setLoading(true);
     const progressAtStart = progressRevision.current;
     try {
-      const data = await getJson(`/api/logs?limit=${HISTORY_PAGE_SIZE}`, controller.signal);
+      const data = await getJson(`/api/logs?${buildLogParams({ limit: String(HISTORY_PAGE_SIZE) })}`, controller.signal);
       if (revision !== historyRequest.current.revision) return;
       merge(data.logs || [], 'history');
       if (!olderPagesLoaded.current) {
@@ -132,7 +144,7 @@ export default function LogsPage() {
     } finally {
       if (revision === historyRequest.current.revision) setLoading(false);
     }
-  }, [merge]);
+  }, [merge, buildLogParams]);
 
   const loadMoreHistory = useCallback(async () => {
     if (pausedRef.current || !hasMoreRef.current || olderRequest.current.loading || olderCursor.current == null) return;
@@ -140,7 +152,7 @@ export default function LogsPage() {
     olderRequest.current = { controller, loading: true };
     setLoadingMore(true);
     try {
-      const params = new URLSearchParams({ limit: String(HISTORY_PAGE_SIZE), before_id: String(olderCursor.current) });
+      const params = buildLogParams({ limit: String(HISTORY_PAGE_SIZE), before_id: String(olderCursor.current) });
       const data = await getJson(`/api/logs?${params}`, controller.signal);
       merge(data.logs || [], 'history');
       olderPagesLoaded.current = true;
@@ -157,9 +169,25 @@ export default function LogsPage() {
         setLoadingMore(false);
       }
     }
-  }, [merge]);
+  }, [merge, buildLogParams]);
 
   useEffect(() => { loadHistory(); }, [loadHistory]);
+  useEffect(() => {
+    const next = { ...filtersRef.current, level, source, component };
+    const previous = filtersRef.current;
+    filtersRef.current = next;
+    if (previous.level === next.level && previous.source === next.source && previous.component === next.component) return;
+    loadHistory();
+  }, [level, source, component, loadHistory]);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const next = query.trim();
+      if (filtersRef.current.keyword === next) return;
+      filtersRef.current = { ...filtersRef.current, keyword: next };
+      loadHistory();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [query, loadHistory]);
 
   useEffect(() => {
     const stream = new EventSource('/api/logs/stream');
