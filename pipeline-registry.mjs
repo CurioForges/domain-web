@@ -1,5 +1,4 @@
 const OWNER_DOMAIN = 'pipelines';
-const OWNER_DECLARATION = `${OWNER_DOMAIN}.describe`;
 
 function runtimeEpoch(value) {
   return typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
@@ -40,54 +39,29 @@ export class PipelineRegistry {
     this.lastCheckedAt = null;
     this.lastError = null;
     this.owner = null;
-    this.instanceKey = null;
-    this.fetchInFlight = null;
-    this.lastFetchAt = 0;
-    this.lastFetchKey = null;
   }
 
-  /** 内核域状态快照（DomainStateSnapshot）到达时调用：唯一的存在性/代际来源。 */
+  /**
+   * 内核域状态快照（DomainStateSnapshot）到达时调用。
+   *
+   * 这个类只做两件事：接收管线域推送的声明（accept），以及在内核说它下线时清空缓存。
+   * 上线不需要发任何请求——管线域初始化完成、或消费者实例变化时，它自己会推。
+   */
   onDomainStates(domains = []) {
+    const previous = this.owner;
     const owner = (Array.isArray(domains) ? domains : []).find(item => item?.domain_id === OWNER_DOMAIN) || null;
     this.owner = owner;
     this.lastCheckedAt = new Date().toISOString();
-    if (!isActive(owner)) {
-      this.lastError = '管线域当前未运行';
+    if (isActive(owner)) {
+      if (!this.snapshot) this.lastError = '等待管线域推送声明';
       return;
     }
-    // 只关心"内核认为的当前实例"有没有变；声明本身属于哪个代际不参与就绪判定。
-    const instanceKey = String(owner.instance_id);
-    if (this.snapshot && this.instanceKey === instanceKey) {
-      this.lastError = null;
-      return;
+    // 下线（或从未上线）：丢掉缓存，等它重新上线后自己推。
+    if (this.snapshot || previous) {
+      this.snapshot = null;
+      this.lastAcceptedAt = null;
     }
-    this.lastError = this.snapshot ? null : '等待管线域推送声明';
-    void this.requestDeclaration(owner);
-  }
-
-  async requestDeclaration(owner) {
-    const key = String(owner.instance_id);
-    const now = Date.now();
-    // 同一实例 1 秒内只取一次（防抖）；实例变化则立即取，不受防抖影响。
-    if (this.fetchInFlight === key) return;
-    if (this.lastFetchKey === key && this.lastFetchAt && now - this.lastFetchAt < 1000) return;
-    this.fetchInFlight = key;
-    this.lastFetchKey = key;
-    this.lastFetchAt = now;
-    try {
-      // 一次请求直接取回声明，不依赖"重放后再推送"的二次往返。
-      const receipt = await this.domain.request(OWNER_DECLARATION, 'Durable', {}, {}, { timeout: 5 });
-      const payload = receipt?.data || {};
-      const pipelines = Array.isArray(payload.pipelines) ? payload.pipelines : [];
-      const revision = Number.isSafeInteger(payload.revision) && payload.revision > 0 ? payload.revision : 1;
-      this.instanceKey = key;
-      this.accept({ data: { owner_epoch: key, revision, pipelines } });
-      this.lastError = null;
-    } catch (error) {
-      this.lastError = error?.message || String(error);
-    } finally {
-      this.fetchInFlight = null;
-    }
+    this.lastError = '管线域当前未运行';
   }
 
   accept(msg) {
@@ -119,7 +93,6 @@ export class PipelineRegistry {
 
   close() {
     this.owner = null;
-    this.fetchInFlight = null;
   }
 
   async view() {

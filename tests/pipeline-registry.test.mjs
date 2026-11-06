@@ -2,98 +2,64 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PipelineRegistry} from '../pipeline-registry.mjs';
 
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const owner = (instance_id, status = 'Active') => ({domain_id: 'pipelines', status, instance_id});
 const declaration = (owner_epoch, revision = 1) => ({data: {owner_epoch, revision, pipelines: [{id: 'video_translate'}]}});
 
-function setup({reply} = {}) {
+function setup() {
   const calls = [];
-  const domain = {
-    request: async (target, type, params, data, options) => {
-      calls.push({target, type, params, data, options});
-      return reply ? reply(target) : {data: {pipelines: [{id: 'video_translate'}], owner_epoch: '7', revision: 2}};
-    },
-  };
+  const domain = { request: async (...args) => { calls.push(args); return {data: {}}; } };
   return {registry: new PipelineRegistry(domain), calls};
 }
 
-test('ready once the owner is active and a declaration is present', async () => {
+test('域上线前不可用，且不会主动发任何请求', () => {
   const {registry, calls} = setup();
+  registry.onDomainStates([owner(7)]);
+  assert.equal(calls.length, 0, '上线事件不应触发请求');
+});
+
+test('收到推送即就绪，不需要代际匹配', async () => {
+  const {registry} = setup();
+  registry.onDomainStates([owner(12)]);
+  registry.accept(declaration('7', 2));
+  const view = await registry.view();
+  assert.equal(view.pipeline_registry.ready, true);
+  assert.equal(view.pipelines.length, 1);
+  assert.equal(view.pipeline_registry.owner_epoch, '12');
+});
+
+test('管线域下线后清空声明，重新上线仍需等推送', async () => {
+  const {registry} = setup();
+  registry.onDomainStates([owner(7)]);
+  registry.accept(declaration('7', 2));
+  registry.onDomainStates([owner(7, 'Stopped')]);
   let view = await registry.view();
   assert.equal(view.pipeline_registry.ready, false);
-  assert.equal(view.pipeline_registry.owner_active, false);
-
-  registry.onDomainStates([owner(7)]);
-  await tick();
-  view = await registry.view();
-  assert.equal(view.pipeline_registry.owner_active, true);
-  assert.equal(calls.length, 1, '域上线时应直接取值');
-  assert.equal(calls[0].target, 'pipelines.describe');
-  assert.equal(view.pipeline_registry.ready, true);
-  assert.deepEqual(view.pipelines.map(item => item.id), ['video_translate']);
-});
-
-test('a declaration whose epoch differs from the kernel instance is still served', async () => {
-  const {registry} = setup();
-  // 内核说 instance=12，管线域自报 owner_epoch=7：不参与就绪判定。
-  registry.accept(declaration('7', 2));
-  registry.onDomainStates([owner(12)]);
-  const view = await registry.view();
-  assert.equal(view.pipeline_registry.ready, true, '声明代际不应阻塞展示');
-  assert.equal(view.pipelines.length, 1);
-});
-
-test('a new instance triggers one refresh', async () => {
-  const {registry, calls} = setup();
-  registry.onDomainStates([owner(7)]);
-  await tick();
-  assert.equal(calls.length, 1);
-  registry.onDomainStates([owner(7)]);
-  await tick();
-  assert.equal(calls.length, 1, '同一实例不重复取值');
+  assert.equal(view.pipelines.length, 0);
 
   registry.onDomainStates([owner(8)]);
-  await tick();
-  assert.equal(calls.length, 2, '实例变化取一次');
-  const view = await registry.view();
+  view = await registry.view();
+  assert.equal(view.pipeline_registry.ready, false, '重新上线但没有推送时仍是等待状态');
+  registry.accept(declaration('8', 1));
+  view = await registry.view();
   assert.equal(view.pipeline_registry.ready, true);
-  assert.equal(view.pipeline_registry.owner_epoch, '8');
 });
 
-test('a stopped owner clears readiness without sending any message', async () => {
-  const {registry, calls} = setup();
-  registry.onDomainStates([owner(7)]);
-  await tick();
-  registry.onDomainStates([owner(7, 'Stopped')]);
-  await tick();
-  const view = await registry.view();
-  assert.equal(view.pipeline_registry.owner_active, false);
-  assert.equal(view.pipeline_registry.ready, false);
-  assert.equal(calls.length, 1, '停止后不再发请求');
-});
-
-test('a lower revision is ignored, a higher one replaces the declaration', () => {
+test('低 revision 的推送被忽略，高 revision 覆盖', async () => {
   const {registry} = setup();
   registry.accept(declaration('7', 5));
   assert.equal(registry.accept(declaration('7', 4)).accepted, false);
   assert.equal(registry.accept(declaration('8', 6)).accepted, true);
 });
 
-test('a failed pull keeps the served declaration and reports the error', async () => {
-  const {registry, calls} = setup({reply: () => { throw new Error('pipe closed'); }});
-  registry.onDomainStates([owner(8)]);
-  await tick();
-  const view = await registry.view();
-  assert.equal(calls.length, 1);
-  assert.equal(view.pipeline_registry.ready, false);
-  assert.equal(view.pipeline_registry.error, 'pipe closed');
+test('同一 revision 内容不一致时报错', () => {
+  const {registry} = setup();
+  registry.accept(declaration('7', 2));
+  assert.throws(() => registry.accept({data: {owner_epoch: '7', revision: 2, pipelines: [{id: 'other'}]}}));
 });
 
-test('a push still updates the registry after a pull', async () => {
+test('声明必须合法', () => {
   const {registry} = setup();
-  registry.onDomainStates([owner(7)]);
-  await tick();
-  registry.accept(declaration('7', 3));
-  const view = await registry.view();
-  assert.equal(view.pipeline_registry.revision, 3);
+  assert.throws(() => registry.accept({data: {owner_epoch: '0', revision: 1, pipelines: []}}));
+  assert.throws(() => registry.accept({data: {owner_epoch: '7', revision: 0, pipelines: []}}));
+  assert.throws(() => registry.accept({data: {owner_epoch: '7', revision: 1, pipelines: {}}}));
 });
