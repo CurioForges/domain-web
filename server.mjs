@@ -13,7 +13,7 @@ import { PipelineRegistry } from './pipeline-registry.mjs';
 import { isPageRoute } from './src/route-manifest.mjs';
 const require = createRequire(import.meta.url);
 const { AtelierDomain } = require('atelier-sdk');
-const domain = new AtelierDomain({ domain: 'web' });
+const domain = new AtelierDomain('web');
 // 跨域调用不设业务超时。内核保证每条被受理的消息都有终态回执
 // （Completed / TargetInvalid / ContractInvalid / ExecutionFailed）：目标不存在时前置拦截，
 // 域退出或断连时内核/SDK 明确终结在途消息。因此这里省略 timeout，采用 SDK 默认等待，
