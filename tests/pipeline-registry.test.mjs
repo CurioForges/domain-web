@@ -76,3 +76,12 @@ test('a declaration from an older epoch is rejected as stale', () => {
   assert.equal(result.accepted, false);
   assert.equal(result.reason, 'stale_owner_epoch');
 });
+
+test('resends the replay when the declaration belongs to an older epoch', async () => {
+  const requests = [];
+  const registry = new PipelineRegistry({ request: async (target, type, params, data) => { requests.push([target, data]); } });
+  registry.accept({ data: { owner_epoch: '7', revision: 2, pipelines: [{ id: 'video_translate' }] } });
+  registry.onDomainStates([{ domain_id: 'pipelines', status: 'active', instance_id: 12 }]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(requests.length, 1, '旧代际的声明不能让重放请求被永久跳过');
+});

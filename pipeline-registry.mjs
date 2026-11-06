@@ -59,6 +59,8 @@ export class PipelineRegistry {
       this.lastError = null;
       return;
     }
+    // 声明属于旧代际：之前那次重放虽然成功了，但拿到的是旧 epoch，不能因此拒绝重试。
+    if (this.consumerReadyKey === String(owner.instance_id)) this.consumerReadyKey = null;
     // 域在当前代际是活的，但本地没有它的声明（或声明属于旧代际）：请它重放一次，幂等。
     this.lastError = '等待管线域推送声明';
     void this.requestReplay(owner);
