@@ -1,5 +1,5 @@
 const OWNER_DOMAIN = 'pipelines';
-const OWNER_READY = `${OWNER_DOMAIN}.consumer_ready`;
+const OWNER_DECLARATION = `${OWNER_DOMAIN}.describe`;
 
 function runtimeEpoch(value) {
   return typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
@@ -40,8 +40,8 @@ export class PipelineRegistry {
     this.lastCheckedAt = null;
     this.lastError = null;
     this.owner = null;
-    this.consumerReadyKey = null;
-    this.replayInFlight = null;
+    this.fetchInFlight = null;
+    this.lastFetchAt = 0;
   }
 
   /** 内核域状态快照（DomainStateSnapshot）到达时调用：唯一的存在性/代际来源。 */
@@ -50,7 +50,6 @@ export class PipelineRegistry {
     this.owner = owner;
     this.lastCheckedAt = new Date().toISOString();
     if (!isActive(owner)) {
-      this.consumerReadyKey = null;
       this.lastError = '管线域当前未运行';
       return;
     }
@@ -59,28 +58,30 @@ export class PipelineRegistry {
       this.lastError = null;
       return;
     }
-    // 声明属于旧代际：之前那次重放虽然成功了，但拿到的是旧 epoch，不能因此拒绝重试。
-    if (this.consumerReadyKey === String(owner.instance_id)) this.consumerReadyKey = null;
-    // 域在当前代际是活的，但本地没有它的声明（或声明属于旧代际）：请它重放一次，幂等。
+    // 域已上线但没有当前代际的声明：直接向它取值（一次请求），后续变更仍由它推送。
     this.lastError = '等待管线域推送声明';
-    void this.requestReplay(owner);
+    void this.requestDeclaration(owner);
   }
 
-  async requestReplay(owner) {
+  async requestDeclaration(owner) {
     const key = String(owner.instance_id);
-    if (this.consumerReadyKey === key || this.replayInFlight === key) return;
-    this.replayInFlight = key;
+    const now = Date.now();
+    if (this.fetchInFlight === key || (this.lastFetchAt && now - this.lastFetchAt < 1000)) return;
+    this.fetchInFlight = key;
+    this.lastFetchAt = now;
     try {
-      // 有界等待：管线域正在滚动更新时，这次重放可能永远等不到回执；
-      // 超时后允许下一次域状态快照重新发起，而不是卡死在这一个请求上。
-      await this.domain.request(OWNER_READY, 'Durable', {}, { consumer_epoch: key }, { timeout: 5 });
-      this.consumerReadyKey = key;
+      // 一次请求直接取回声明，不依赖"重放后再推送"的二次往返。
+      const receipt = await this.domain.request(OWNER_DECLARATION, 'Durable', {}, {}, { timeout: 5 });
+      const payload = receipt?.data || {};
+      const pipelines = Array.isArray(payload.pipelines) ? payload.pipelines : [];
+      const revision = Number.isSafeInteger(payload.revision) && payload.revision > 0 ? payload.revision : 1;
+      // 代际以内核域快照为准；管线域自己的 owner_epoch 也应当与它一致（260c78e 已校准）。
+      this.accept({ data: { owner_epoch: key, revision, pipelines } });
       this.lastError = null;
     } catch (error) {
       this.lastError = error?.message || String(error);
-      this.consumerReadyKey = null;
     } finally {
-      this.replayInFlight = null;
+      this.fetchInFlight = null;
     }
   }
 
@@ -115,7 +116,7 @@ export class PipelineRegistry {
 
   close() {
     this.owner = null;
-    this.consumerReadyKey = null;
+    this.fetchInFlight = null;
   }
 
   async view() {
