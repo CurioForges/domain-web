@@ -12,6 +12,7 @@ import '../../styles/settings.css';
 import {
   getRuntimeAvailability,
   subscribeRuntimeAvailability,
+  isDomainAvailable,
 } from '../../runtime-domains.mjs';
 
 async function requestJson(url, options) {
