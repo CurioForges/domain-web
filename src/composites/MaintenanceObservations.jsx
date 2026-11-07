@@ -32,6 +32,10 @@ export function MaintenanceObservations({snapshot={messages:[],message_rates:[],
   const severities=Object.fromEntries(SEVERITIES.map(level=>[level,notifications.filter(row=>String(row.severity||'').toLowerCase()===level).length]));
   const maxRate=Math.max(1,...kernelRates.buckets.map(bucket=>bucket.count));
   const lifecycleTotal=Object.values(lifecycle).reduce((sum,count)=>sum+count,0);
+  // 观察流有损：高负载时窗口样本远小于内核投递量，明细只作示意。
+  const sampleShort=kernelRates.total>=200&&lifecycleTotal<kernelRates.total*0.5;
+  const sampleHint=`观察流有损：最近 60 秒内核投递 ${number(kernelRates.total)} 条，当前窗口仅保留 ${number(lifecycleTotal)} 条样本`;
+
   const chartDescription=kernelRates.buckets.map(bucket=>`${time(bucket.second*1000)} ${bucket.count}条`).join('，');
 
   return <Panel className="maintenance-observations maintenance-dashboard">
@@ -55,7 +59,7 @@ export function MaintenanceObservations({snapshot={messages:[],message_rates:[],
     </div>
 
     <section className="maintenance-type-section">
-      <header><div><h3>消息类型构成</h3><p>按唯一消息 ID 统计当前窗口；Ping 根据目标 *.ping 识别，QueryHandlers 按消息类型识别</p></div><span>{number(types.total)} 条消息</span></header>
+      <header><div><h3>消息类型构成</h3><p>按唯一消息 ID 统计当前窗口；Ping 根据目标 *.ping 识别，QueryHandlers 按消息类型识别</p></div><span className="row" title={sampleShort?sampleHint:undefined}>{sampleShort&&<Badge tone="warning">样本不足</Badge>}<span>{number(types.total)} 条消息</span></span></header>
       <div className="maintenance-type-grid">{types.categories.map(category=><article key={category.key}>
         <header><strong>{category.label}</strong><b>{category.percentage.toFixed(1)}%</b></header>
         <div className="maintenance-type-meter" aria-label={`${category.label} ${category.percentage.toFixed(1)}%`}><i style={{width:`${category.percentage}%`}}/></div>
@@ -65,7 +69,7 @@ export function MaintenanceObservations({snapshot={messages:[],message_rates:[],
 
     <div className="maintenance-summary-grid">
       <section className="maintenance-summary-section">
-        <header><div><h3>消息生命周期</h3><p>按当前有限实时窗口内每条消息的最新阶段统计</p></div><span>{number(lifecycleTotal)} 条</span></header>
+        <header><div><h3>消息生命周期</h3><p>按当前有限实时窗口内每条消息的最新阶段统计</p></div><span className="row" title={sampleShort?sampleHint:undefined}>{sampleShort&&<Badge tone="warning">样本不足</Badge>}<span>{number(lifecycleTotal)} 条</span></span></header>
         {lifecycleTotal?<div className="maintenance-lifecycle-list">{Object.entries(STATUS_LABELS).map(([key,label])=>{
           const count=lifecycle[key]||0;const share=count/lifecycleTotal*100;
           return <div className="maintenance-lifecycle-row" key={key}><Badge tone={STATUS_TONES[key]}>{label}</Badge><div className="maintenance-summary-meter"><i className={`is-${key}`} style={{width:`${share}%`}}/></div><strong>{number(count)}</strong></div>;
