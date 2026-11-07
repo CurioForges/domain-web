@@ -59,8 +59,8 @@ export function MaintenanceObservations({snapshot={messages:[],message_rates:[],
     </div>
 
     <section className="maintenance-type-section">
-      <header><div><h3>消息类型构成</h3><p>按唯一消息 ID 统计当前窗口；Ping 根据目标 *.ping 识别，QueryHandlers 按消息类型识别</p></div><span className="row" title={sampleShort?sampleHint:undefined}>{sampleShort&&<Badge tone="warning">样本不足</Badge>}<span>{number(types.total)} 条消息</span></span></header>
-      <div className="maintenance-type-grid">{types.categories.map(category=><article key={category.key}>
+      <header><div><h3>消息类型构成</h3><p>按唯一消息 ID 统计当前窗口；Ping 根据目标 *.ping 识别，QueryHandlers 按消息类型识别</p></div><span>{number(types.total)} 条消息</span></header>
+      <div className={`maintenance-type-grid${sampleShort?' is-sample-short':''}`} title={sampleShort?sampleHint:undefined}>{types.categories.map(category=><article key={category.key}>
         <header><strong>{category.label}</strong><b>{category.percentage.toFixed(1)}%</b></header>
         <div className="maintenance-type-meter" aria-label={`${category.label} ${category.percentage.toFixed(1)}%`}><i style={{width:`${category.percentage}%`}}/></div>
         <p><strong>{number(category.count)}</strong> 条 · {category.description}</p>
@@ -69,7 +69,7 @@ export function MaintenanceObservations({snapshot={messages:[],message_rates:[],
 
     <div className="maintenance-summary-grid">
       <section className="maintenance-summary-section">
-        <header><div><h3>消息生命周期</h3><p>按当前有限实时窗口内每条消息的最新阶段统计</p></div><span className="row" title={sampleShort?sampleHint:undefined}>{sampleShort&&<Badge tone="warning">样本不足</Badge>}<span>{number(lifecycleTotal)} 条</span></span></header>
+        <header><div><h3>消息生命周期</h3><p>按当前有限实时窗口内每条消息的最新阶段统计</p></div><span>{number(lifecycleTotal)} 条</span></header>
         {lifecycleTotal?<div className="maintenance-lifecycle-list">{Object.entries(STATUS_LABELS).map(([key,label])=>{
           const count=lifecycle[key]||0;const share=count/lifecycleTotal*100;
           return <div className="maintenance-lifecycle-row" key={key}><Badge tone={STATUS_TONES[key]}>{label}</Badge><div className="maintenance-summary-meter"><i className={`is-${key}`} style={{width:`${share}%`}}/></div><strong>{number(count)}</strong></div>;
