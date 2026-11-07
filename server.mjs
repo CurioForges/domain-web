@@ -23,7 +23,8 @@ const domain = new AtelierDomain('web');
 const request=(target,type,params={},data={},options={}) => domain.request(target,type,params,data,options);
 const root = fileURLToPath(new URL('./dist', import.meta.url));
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
-const jobsRoot = path.join(projectRoot, 'data/jobs');
+const pipelinesRoot = path.join(projectRoot, 'data/pipelines');
+const jobsRoot = path.join(pipelinesRoot, 'jobs');
 const endpoint = domain.bindings?.http;
 const port = Number(endpoint?.port ?? process.env.ATELIER_WEB_PORT ?? 8790);
 const host = endpoint?.host ?? process.env.ATELIER_WEB_HOST ?? '127.0.0.1';
@@ -127,10 +128,33 @@ domain.onReceipt(frame => {if(frame.message_type==='ComponentProbe')events.publi
 domain.runAsync({onStart:async()=>{await pipelineRegistry.start();await listen();await domain.subscribeObserver();await domain.subscribeLogs();await domain.subscribeTelemetry();await domain.subscribeNotify();},onClose:cleanup}).catch(error=>{process.stderr.write(String(error));process.exitCode=1;cleanup();});
 async function body(req,maxBytes=16384) { let text = ''; for await (const chunk of req) { text += chunk; if (Buffer.byteLength(text) > maxBytes) throw new Error(`请求超过 ${maxBytes/1024} KB`); } return JSON.parse(text || '{}'); }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.wav': 'audio/wav', '.mp4':'video/mp4', '.vtt':'text/vtt', '.srt':'application/x-subrip', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.png':'image/png' };
-const artifactFields = ['final_video','orig_video','target_subtitle','source_subtitle','orig_target_subtitle','orig_source_subtitle','cover_image','cover_image_4_3','cover_image_1_1','cover_image_3_4','orig_cover'];
 const artifactLabels = {final_video:'译制版视频',orig_video:'原版视频',target_subtitle:'译制版字幕',source_subtitle:'译制版原文字幕',orig_target_subtitle:'原版译文字幕',orig_source_subtitle:'原版原文字幕',cover_image:'16:9 封面',cover_image_4_3:'4:3 封面',cover_image_1_1:'1:1 封面',cover_image_3_4:'3:4 封面',orig_cover:'原版封面'};
 const coverRatios = {cover_image:'16:9',cover_image_4_3:'4:3',cover_image_1_1:'1:1',cover_image_3_4:'3:4',orig_cover:'原版'};
 function validJobId(value) { return /^[a-f0-9-]{36}$/i.test(value||''); }
+const artifactFields = ['final_video','orig_video','target_subtitle','source_subtitle','orig_target_subtitle','orig_source_subtitle','cover_image','cover_image_4_3','cover_image_1_1','cover_image_3_4','orig_cover','energy'];
+async function jobOutput(jobId) {
+  try{
+    const receipt=await domain.request('scheduler.get','Ephemeral',{}, {job_id:jobId}, {timeout:10});
+    return (receipt?.data?.output)||{};
+  }catch{return {};}
+}
+async function objectFile(objectId) {
+  if(!objectId) throw Object.assign(new Error('缺少对象 id'),{httpStatus:404});
+  const object=await domain.getObject(objectId);
+  const file=await realpath(object.physical_path);
+  const root=await realpath(pipelinesRoot);
+  if(!file.startsWith(root+path.sep))throw Object.assign(new Error('对象路径超出存储枢纽'),{httpStatus:403});
+  const info=await stat(file);
+  if(!info.isFile())throw Object.assign(new Error('对象不是文件'),{httpStatus:404});
+  return {file,info,name:path.basename(object.virtual_path||'')};
+}
+async function summaryObject(jobId, output) {
+  const ref=output?.summary;
+  if(!ref?.object_id) return null;
+  const {file}=await objectFile(ref.object_id);
+  const summary=JSON.parse(await readFile(file,'utf8'));
+  return summary?.outputs && typeof summary.outputs==='object' ? summary.outputs : null;
+}
 async function jobDir(jobId) {
   if (!validJobId(jobId)) throw Object.assign(new Error('无效任务 ID'),{httpStatus:400});
   const base=await realpath(jobsRoot),dir=await realpath(path.join(base,jobId));
@@ -138,10 +162,13 @@ async function jobDir(jobId) {
   return {base,dir};
 }
 async function artifactFile(jobId,field) {
-  if(!artifactFields.includes(field)&&field!=='energy')throw Object.assign(new Error('不支持的产物字段'),{httpStatus:400});
+  if(!artifactFields.includes(field))throw Object.assign(new Error('不支持的产物字段'),{httpStatus:400});
+  const output=await jobOutput(jobId);
+  const ref=(output?.objects||{})[field];
+  if(ref?.object_id) return objectFile(ref.object_id);
+  // 迁移期回落：旧任务没有对象登记，仍按域根工作目录里的 summary 路径读。
   const {base,dir}=await jobDir(jobId),summary=JSON.parse(await readFile(path.join(dir,'pipeline_summary.json'),'utf8'));
-  const video=summary?.outputs?.final_video;
-  const raw=field==='energy'&&typeof video==='string'?path.join(path.dirname(video),'energy.json'):summary?.outputs?.[field];
+  const raw=summary?.outputs?.[field];
   if(typeof raw!=='string'||!raw)throw Object.assign(new Error('任务没有该产物'),{httpStatus:404});
   const candidate=path.resolve(projectRoot,raw);
   const file=await realpath(candidate);
@@ -244,7 +271,15 @@ const server = http.createServer(async (req, res) => {
       const response=await request('scheduler.get','Ephemeral',{}, {job_id:jobId});
       const job=response.data;
       let output=job.output||{},summaryAvailable=false;
-      try{const {dir}=await jobDir(jobId);const summary=JSON.parse(await readFile(path.join(dir,'pipeline_summary.json'),'utf8'));if(summary?.outputs&&typeof summary.outputs==='object'){output=summary.outputs;summaryAvailable=true;}}catch(error){if(error.code!=='ENOENT'&&error.code!=='ENOTDIR')throw error;}
+      try{
+        const objectOutput=await summaryObject(jobId,job.output||{});
+        if(objectOutput){output=objectOutput;summaryAvailable=true;}
+        else{
+          const {dir}=await jobDir(jobId);
+          const summary=JSON.parse(await readFile(path.join(dir,'pipeline_summary.json'),'utf8'));
+          if(summary?.outputs&&typeof summary.outputs==='object'){output=summary.outputs;summaryAvailable=true;}
+        }
+      }catch(error){if(error.code!=='ENOENT'&&error.code!=='ENOTDIR')throw error;}
       const media={covers:[],files:[],translatedSubtitles:[],originalSubtitles:[]};
       const available={};
       for(const field of artifactFields){
@@ -276,13 +311,13 @@ const server = http.createServer(async (req, res) => {
       return json(res,200,{job:{job_id:job.job_id,status:job.status,task_type:job.task_type},output:safeOutput,media,summary_available:summaryAvailable});
     }
     if(req.method==='GET' && url.pathname==='/api/job-artifact'){
-      const {file,info}=await artifactFile(url.searchParams.get('job_id'),url.searchParams.get('field'));
+      const {file,info,name}=await artifactFile(url.searchParams.get('job_id'),url.searchParams.get('field'));
       if(url.searchParams.get('format')==='vtt'&&url.searchParams.get('field').endsWith('_subtitle')){
         res.writeHead(200,{'Content-Type':'text/vtt; charset=utf-8','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});
         return res.end(subtitleVtt(await readFile(file,'utf8')));
       }
       const range=req.headers.range;
-      const common={'Content-Type':types[path.extname(file).toLowerCase()]||'application/octet-stream','Accept-Ranges':'bytes','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'};
+      const common={'Content-Type':types[path.extname(name||file).toLowerCase()]||'application/octet-stream','Accept-Ranges':'bytes','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'};
       if(range){const match=/^bytes=(\d*)-(\d*)$/.exec(range);if(!match)return json(res,416,{error:'无效媒体范围'});const start=match[1]?Number(match[1]):Math.max(0,info.size-Number(match[2]));const end=match[2]&&match[1]?Math.min(Number(match[2]),info.size-1):info.size-1;if(start>end||start>=info.size)return json(res,416,{error:'媒体范围超出文件长度'});res.writeHead(206,{...common,'Content-Length':end-start+1,'Content-Range':`bytes ${start}-${end}/${info.size}`});if(req.method==='HEAD')return res.end();return createReadStream(file,{start,end}).pipe(res);}
       res.writeHead(200,{...common,'Content-Length':info.size});if(req.method==='HEAD')return res.end();return createReadStream(file).pipe(res);
     }
