@@ -31,7 +31,7 @@ export class MaintenanceObservation {
     this.messages=new DisplayWindow(240,48*1024);
     this.telemetry=new DisplayWindow(100,20*1024);
     this.notifications=new DisplayWindow(50,20*1024);
-    this.messageRates=new Map();this.sentMessages=new Map();this.lastRatePruneSecond=0;this.kernelRates=new Map();this.kernelCounters=null;    this.progress=new Map();this.progressRevision=0;this.progressMutations=new Map();
+    this.messageRates=new Map();this.sentMessages=new Map();this.lastRatePruneSecond=0;this.kernelRates=new Map();this.kernelCounters=null;this.kernelLatest=null;    this.progress=new Map();this.progressRevision=0;this.progressMutations=new Map();
     domain.onObservation(event=>{
       if(event?.stats) this.acceptStats(event.stats);
       if(!event?.message_id||STATE_EVENTS.has(event.message_type)) return;
@@ -76,6 +76,7 @@ export class MaintenanceObservation {
     if (payload.kernel_instance && this.kernelInstance && payload.kernel_instance !== this.kernelInstance) {
       this.kernelRates.clear();
       this.kernelCounters = null;
+      this.kernelLatest = null;
     }
     if (payload.kernel_instance) this.kernelInstance = payload.kernel_instance;
     const current = {
@@ -86,8 +87,18 @@ export class MaintenanceObservation {
       dropped: Number(payload.dropped_total),
     };
     if (!Number.isFinite(current.sent) || !Number.isFinite(current.done)) return;
-    const sample = kernelRateSample(this.kernelCounters, current, current.second);
-    this.kernelCounters = { ...current, received_at: Date.now() };
+    // kernelCounters 是"本秒起点"的累计值，只在秒边界推进；同一秒内的后续事件只刷新
+    // kernelLatest 供展示。否则相邻事件之间的增量只有 1～2 条，会把 500 条/秒画成 1 条/秒。
+    if (!this.kernelCounters) {
+      this.kernelCounters = { ...current };
+      this.kernelLatest = { ...current, received_at: Date.now() };
+      this.changed();
+      return;
+    }
+    const span = current.second - this.kernelCounters.second;
+    const sample = span > 0 ? kernelRateSample(this.kernelCounters, current, current.second) : null;
+    if (span > 0) this.kernelCounters = { ...current };
+    this.kernelLatest = { ...current, received_at: Date.now() };
     if (sample) {
       this.kernelRates.delete(sample.second);
       this.kernelRates.set(sample.second, sample);
@@ -114,7 +125,7 @@ export class MaintenanceObservation {
     this.timer.unref?.();
   }
   snapshot() {
-    return {started_at:this.startedAt,revision:this.revision,messages:this.messages.values(),message_rates:[...this.messageRates].map(([key,count])=>{const [second,source_domain]=JSON.parse(key);return {second,source_domain,count};}),kernel_rates:[...this.kernelRates.values()],kernel_counters:this.kernelCounters,progress:[...this.progress.values()],telemetry:this.telemetry.values(),notifications:this.notifications.values()};
+    return {started_at:this.startedAt,revision:this.revision,messages:this.messages.values(),message_rates:[...this.messageRates].map(([key,count])=>{const [second,source_domain]=JSON.parse(key);return {second,source_domain,count};}),kernel_rates:[...this.kernelRates.values()],kernel_counters:this.kernelLatest||this.kernelCounters,progress:[...this.progress.values()],telemetry:this.telemetry.values(),notifications:this.notifications.values()};
   }
   async activeProgress() {
     const revision=this.progressRevision;

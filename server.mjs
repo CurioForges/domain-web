@@ -73,6 +73,11 @@ function rememberDomainSnapshot(value) {
   latestDomainSnapshot = snapshot;
   return snapshot;
 }
+function domainIsActive(domainId) {
+  const state = (latestDomainSnapshot?.domains || []).find(item => item?.domain_id === domainId);
+  if (!state) return true; // 还没有快照时交给内核判定，不额外发查询
+  return String(state.status || '').toLowerCase() === 'active';
+}
 function domainTopology(snapshot) {
   return JSON.stringify((snapshot?.domains || [])
     .map(({ domain_id, instance_id, generation, status }) => [domain_id, instance_id ?? null, generation ?? null, status])
@@ -185,14 +190,9 @@ const server = http.createServer(async (req, res) => {
       // 因此不会产生 target_invalid 回执，也不污染观察流。
       // 目标域是否存在只问内核元数据；域没运行时直接拒绝，不发出任何业务消息。
       const owner=input.target.split('.',1)[0];
-      if(owner!=='kernel'){
-        const info=await domain.queryRuntime({domain:owner}).catch(()=>null);
-        if(info){
-          const status=String(info.domain?.status||'').toLowerCase();
-          if(status!=='active'){
-            return json(res,409,{error:`目标域未运行：${owner}`,status:'domain_not_running',domain:owner});
-          }
-        }
+      if(owner!=='kernel'&&!domainIsActive(owner)){
+        // 状态来自已收到的 DomainStateSnapshot，不再逐次向内核查询。
+        return json(res,409,{error:`目标域未运行：${owner}`,status:'domain_not_running',domain:owner});
       }
       const message_id=await domain.send(input.target,input.message_type,input.params,input.data);
       return json(res,200,{message_id,target:input.target,status:'sent'});

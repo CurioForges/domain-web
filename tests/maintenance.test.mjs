@@ -120,3 +120,19 @@ test('kernel stats frames turn into a true per-second rate independent of the ob
   assert.equal(snapshot.kernel_counters.emitted,4400);
   view.close();
 });
+
+test('同一秒内的多个事件不应把速率压成 1，而是按秒边界算增量', () => {
+  const {view,callbacks}=setup();
+  const stats=sent=>({kernel_instance:'k1',sent_total:sent,terminal_total:sent,emitted_total:sent,dropped_total:0});
+  callbacks.observation({message_id:'a',source_domain:'media',status:'sent',stats:stats(100)});
+  const second=Math.floor(Date.now()/1000);
+  view.kernelCounters={...view.kernelCounters,second:second-1};
+  callbacks.observation({message_id:'b',source_domain:'media',status:'sent',stats:stats(600)});
+  view.kernelCounters={...view.kernelCounters,second:second-1};
+  callbacks.observation({message_id:'c',source_domain:'media',status:'sent',stats:stats(1100)});
+  const snapshot=view.snapshot();
+  const bucket=snapshot.kernel_rates.find(row=>row.second===second);
+  assert.equal(bucket.sent,500,'应按秒边界计算增量，而不是相邻事件差值');
+  view.close();
+});
+
