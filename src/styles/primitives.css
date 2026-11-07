@@ -347,6 +347,9 @@ textarea.input{
   background:var(--accent);
   transition:width .2s
 }
+.progress.tone-warning>span{background:var(--warning)}
+.progress.tone-danger>span{background:var(--danger,#bf5a46)}
+.progress.tone-success>span{background:var(--success,var(--accent))}
 .table-scroll{
   overflow-x:auto
 }

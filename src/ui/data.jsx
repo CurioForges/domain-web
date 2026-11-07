@@ -11,7 +11,7 @@ export const Badge = ({ children,tone='neutral' }) => <span className={`badge ${
 
 export const Metric = ({label,value,detail}) => <div className="metric"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>;
 
-export const Progress = ({value,label='进度',indeterminate=false,indeterminateLabel='等待中'}) => <div className="progress-wrap"><div className="progress-meta"><span>{label}</span><b>{indeterminate?indeterminateLabel:Number.isFinite(value)?`${value}%`:'—'}</b></div><div className={`progress ${indeterminate?'indeterminate':''}`} role="progressbar" aria-label={label} aria-valuenow={indeterminate||!Number.isFinite(value)?undefined:value} aria-valuemin={0} aria-valuemax={100}><span style={{width:indeterminate?'35%':`${Number.isFinite(value)?value:0}%`}}/></div></div>;
+export const Progress = ({value,label='进度',indeterminate=false,indeterminateLabel='等待中',tone='success'}) => <div className="progress-wrap"><div className="progress-meta"><span>{label}</span><b>{indeterminate?indeterminateLabel:Number.isFinite(value)?`${value}%`:'—'}</b></div><div className={`progress tone-${tone} ${indeterminate?'indeterminate':''}`} role="progressbar" aria-label={label} aria-valuenow={indeterminate||!Number.isFinite(value)?undefined:value} aria-valuemin={0} aria-valuemax={100}><span style={{width:indeterminate?'35%':`${Number.isFinite(value)?value:0}%`}}/></div></div>;
 
 export const Pagination = ({page,total,onChange}) => <div className="pagination"><span>第 {page} / {total} 页</span><Button size="small" disabled={page===1} onClick={()=>onChange(page-1)}>上一页</Button><Button size="small" disabled={page===total} onClick={()=>onChange(page+1)}>下一页</Button></div>;
 
