@@ -184,6 +184,23 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
     const boundaryRows = group.rows.filter(r => phaseInfo(r.phase)?.kind === group.kind);
     const cardRecords = [...boundaryRows, ...group.loose].sort((a, b) => a.ts - b.ts);
 
+    const engineCall = group.domain === 'engines' && group.kind === 'call';
+    const doneMatch = String(ownFinish?.message || '').match(/完成\s*(\d+)\s*\/\s*(\d+)\s*项/);
+    const durableTotal = doneMatch ? Number(doneMatch[2]) : total;
+    const engineTotal = Number.isFinite(durableTotal) && durableTotal > 0 ? durableTotal : total;
+    const progressEnded = group.progress && (
+      ['completed', 'failed', 'cancelled'].includes(String(group.progress.state))
+      || group.progress.done || group.progress.failed || group.progress.cancelled);
+    // 已结束的调用只有在进度行也是终态时才采信它；否则用持久 finish 行，避免回放里的旧 queued 行覆盖。
+    const progressTrusted = !!group.progress && (endedAt == null || progressEnded);
+    const engineDone = progressTrusted && Number.isFinite(Number(group.progress?.frac))
+      ? Math.round(Number(group.progress.frac) * engineTotal)
+      : (doneMatch ? Number(doneMatch[1]) : (outcome === 'completed' ? engineTotal : 0));
+    const engineState = outcome === 'completed' ? 'completed'
+      : outcome === 'failed' ? 'failed'
+      : outcome === 'cancelled' ? 'cancelled'
+      : outcome === 'interrupted' ? 'interrupted' : undefined;
+
     items.push({
       // 同域同 id 可能有多个组件(引擎 + 子组件),key 必须带组件,否则 React 会撞 key。
       key: `${group.kind}:${group.domain}:${group.component}:${group.id}`,
@@ -194,11 +211,22 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
       startedAt: cardStartedAt,
       endedAt,
       outcome,
-      // 进行中的批量用进度卡(实时计数 + 进度条);一旦收口就切回生命周期卡,显示总耗时与结束状态。
-      mode: (isBatch && endedAt == null) ? 'progress' : 'lifecycle',
+      // 引擎调用统一用进度卡：运行中显示计数，收口后显示绿色已完成/红色已失败。
+      mode: engineCall ? 'progress' : ((isBatch && endedAt == null) ? 'progress' : 'lifecycle'),
       entries,
       records: cardRecords,
-      record: {
+      record: engineCall ? {
+        ...startRow,
+        phase: '',
+        key: `call:${group.id}`,
+        ephemeral: true,
+        frac: engineTotal > 0 ? Math.max(0, Math.min(1, engineDone / engineTotal)) : 0,
+        done: engineState === 'completed',
+        cancelled: engineState === 'cancelled',
+        failed: engineState === 'failed',
+        interrupted: engineState === 'interrupted',
+        message: (progressTrusted ? group.progress?.message : null) || runningStage || ownFinish?.message || message,
+      } : {
         ...startRow,
         phase: '',   // 卡片已用标题/正文概括,不再把内部调用 id 显示成 phase 行
         key: (isBatch && endedAt == null) ? `call:${group.id}` : undefined,
@@ -217,6 +245,8 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
   for (const row of plain) items.push({key: logKey(row), record: row, records: [row], mode: logCardMode(row)});
   for (const row of looseProgress) {
     if (row.done === true && !row.message && !Number.isFinite(row.frac)) continue;
+    // 引擎内部只有全局 key 的临时进度（如 VAD 的 "vad"）不再单独成卡：引擎调用卡已统一展示计数/终态。
+    if (row.source_domain === 'engines' && !String(row.key || '').includes(':')) continue;
     items.push({key: `progress:${row.source_domain}:${row.key}`, record: row, records: [row], mode: 'progress'});
   }
 

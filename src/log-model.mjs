@@ -95,13 +95,13 @@ export function phaseState(phase=''){
 export function progressState(row){
   if(row.state!=null){
     if(!PROGRESS_STATES.has(row.state))return {label:'状态未知',tone:'warning',value:typeof row.frac==='number'&&Number.isFinite(row.frac)?Math.round(Math.max(0,Math.min(1,row.frac))*100):undefined,indeterminate:typeof row.frac!=='number'||!Number.isFinite(row.frac)};
-    if(row.state==='failed'||row.state==='cancelled')return {label:row.state==='cancelled'?'已取消':'执行失败',tone:'danger',value:typeof row.frac==='number'&&Number.isFinite(row.frac)?Math.round(Math.max(0,Math.min(1,row.frac))*100):undefined,indeterminate:false};
+    if(row.state==='failed'||row.state==='cancelled')return {label:row.state==='cancelled'?'已取消':'已失败',tone:'danger',value:typeof row.frac==='number'&&Number.isFinite(row.frac)?Math.round(Math.max(0,Math.min(1,row.frac))*100):undefined,indeterminate:false};
     if(row.state==='completed')return {label:'已完成',tone:'success',value:100,indeterminate:false};
     if(row.waiting)return {label:'等待资源',tone:'warning',indeterminate:true};
     if(typeof row.frac==='number'&&Number.isFinite(row.frac))return {label:'执行中',tone:'success',value:Math.round(Math.max(0,Math.min(1,row.frac))*100),indeterminate:false};
     return {label:'处理中',tone:'neutral',indeterminate:true};
   }
-  if(row.cancelled||row.failed)return {label:row.cancelled?'已取消':'执行失败',tone:'danger',value:typeof row.frac==='number'?Math.round(Math.max(0,Math.min(1,row.frac))*100):undefined,indeterminate:false};
+  if(row.cancelled||row.failed)return {label:row.cancelled?'已取消':'已失败',tone:'danger',value:typeof row.frac==='number'?Math.round(Math.max(0,Math.min(1,row.frac))*100):undefined,indeterminate:false};
   if(row.state_unknown)return {label:'状态待确认',tone:'warning',value:Math.round(Math.max(0,Math.min(1,row.frac??0))*100),indeterminate:false};
   if(row.interrupted)return {label:'已中断',tone:'danger',value:Math.round(Math.max(0,Math.min(1,row.frac??0))*100),indeterminate:false};
   if(row.done)return {label:'已完成',tone:'success',value:100,indeterminate:false};
