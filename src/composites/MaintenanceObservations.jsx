@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Badge,Field,Panel,Select} from '../ui';
 import {latestMetrics,lifecycleCounts,messageRateSeries,messageTypeComposition} from '../maintenance-model.mjs';
 import '../styles/maintenance.css';
@@ -34,6 +34,19 @@ export function MaintenanceObservations({snapshot={messages:[],message_rates:[],
   const lifecycleTotal=Object.values(lifecycle).reduce((sum,count)=>sum+count,0);
   // 观察流有损：高负载时窗口样本远小于内核投递量，明细只作示意。
   const sampleShort=kernelRates.total>=200&&lifecycleTotal<kernelRates.total*0.5;
+  const sampleRatio=kernelRates.total?Math.min(1,lifecycleTotal/kernelRates.total):1;
+  // 样本越少、负载越高，描边闪得越快（0.7s ～ 2.0s），用节奏表达负载变化。
+  const samplePulseSeconds=Math.min(2,Math.max(.7,.7+sampleRatio*2.6));
+  const samplePulsePeriod=Math.round(samplePulseSeconds*500); // 半周期（毫秒）
+  const typeGridRef=useRef(null);
+  useEffect(()=>{
+    const node=typeGridRef.current;
+    if(!node) return;
+    if(!sampleShort){node.classList.remove('is-sample-hot');return;}
+    let hot=false;
+    const timer=window.setInterval(()=>{hot=!hot;node.classList.toggle('is-sample-hot',hot);},samplePulsePeriod);
+    return ()=>{window.clearInterval(timer);node.classList.remove('is-sample-hot');};
+  },[sampleShort,samplePulsePeriod]);
   const sampleHint=`观察流有损：最近 60 秒内核投递 ${number(kernelRates.total)} 条，当前窗口仅保留 ${number(lifecycleTotal)} 条样本`;
 
   const chartDescription=kernelRates.buckets.map(bucket=>`${time(bucket.second*1000)} ${bucket.count}条`).join('，');
@@ -60,7 +73,7 @@ export function MaintenanceObservations({snapshot={messages:[],message_rates:[],
 
     <section className="maintenance-type-section">
       <header><div><h3>消息类型构成</h3><p>按唯一消息 ID 统计当前窗口；Ping 根据目标 *.ping 识别，QueryHandlers 按消息类型识别</p></div><span>{number(types.total)} 条消息</span></header>
-      <div className={`maintenance-type-grid${sampleShort?' is-sample-short':''}`} title={sampleShort?sampleHint:undefined}>{types.categories.map(category=><article key={category.key}>
+      <div ref={typeGridRef} className={`maintenance-type-grid${sampleShort?' is-sample-short':''}`} title={sampleShort?sampleHint:undefined}>{types.categories.map(category=><article key={category.key}>
         <header><strong>{category.label}</strong><b>{category.percentage.toFixed(1)}%</b></header>
         <div className="maintenance-type-meter" aria-label={`${category.label} ${category.percentage.toFixed(1)}%`}><i style={{width:`${category.percentage}%`}}/></div>
         <p><strong>{number(category.count)}</strong> 条 · {category.description}</p>
