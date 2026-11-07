@@ -166,7 +166,7 @@ async function artifactFile(jobId,field) {
   if(!artifactFields.includes(field))throw Object.assign(new Error('不支持的产物字段'),{httpStatus:400});
   const output=await jobOutput(jobId);
   const ref=(output?.objects||{})[field];
-  if(ref?.virtual_path) return objectFile(ref);
+  if(ref?.virtual_path && ref.owner) return objectFile(ref);
   // 迁移期回落：旧任务没有对象登记，仍按域根工作目录里的 summary 路径读。
   const {base,dir}=await jobDir(jobId),summary=JSON.parse(await readFile(path.join(dir,'pipeline_summary.json'),'utf8'));
   const raw=summary?.outputs?.[field];
