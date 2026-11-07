@@ -185,6 +185,7 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
     const cardRecords = [...boundaryRows, ...group.loose].sort((a, b) => b.ts - a.ts);
 
     const engineCall = group.domain === 'engines' && group.kind === 'call';
+    const pipelineCall = group.domain === 'pipelines' && group.kind === 'call';
     const doneMatch = String(ownFinish?.message || '').match(/完成\s*(\d+)\s*\/\s*(\d+)\s*项/);
     const durableTotal = doneMatch ? Number(doneMatch[2]) : total;
     const engineTotal = Number.isFinite(durableTotal) && durableTotal > 0 ? durableTotal : total;
@@ -211,8 +212,8 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
       startedAt: cardStartedAt,
       endedAt,
       outcome,
-      // 引擎调用统一用进度卡：运行中显示计数，收口后显示绿色已完成/红色已失败。
-      mode: engineCall ? 'progress' : ((isBatch && endedAt == null) ? 'progress' : 'lifecycle'),
+      // 引擎调用与管线执行统一用进度卡：运行中显示进度，收口后显示绿色已完成/红色已失败。
+      mode: (engineCall || pipelineCall) ? 'progress' : ((isBatch && endedAt == null) ? 'progress' : 'lifecycle'),
       entries: entries.length ? entries : undefined,
       records: cardRecords,
       record: engineCall ? {
@@ -226,6 +227,19 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
         failed: engineState === 'failed',
         interrupted: engineState === 'interrupted',
         message: (progressTrusted ? group.progress?.message : null) || runningStage || ownFinish?.message || message,
+      } : pipelineCall ? {
+        ...startRow,
+        phase: '',
+        key: `pipeline:${group.id}`,
+        ephemeral: true,
+        frac: progressTrusted && Number.isFinite(Number(group.progress?.frac))
+          ? Math.max(0, Math.min(1, Number(group.progress.frac)))
+          : (engineState === 'completed' ? 1 : engineState ? 0 : undefined),
+        done: engineState === 'completed',
+        cancelled: engineState === 'cancelled',
+        failed: engineState === 'failed',
+        interrupted: engineState === 'interrupted',
+        message: (progressTrusted ? group.progress?.message : null) || ownFinish?.message || startMessage,
       } : {
         ...startRow,
         phase: '',   // 卡片已用标题/正文概括,不再把内部调用 id 显示成 phase 行
