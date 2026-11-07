@@ -138,20 +138,21 @@ async function jobOutput(jobId) {
     return (receipt?.data?.output)||{};
   }catch{return {};}
 }
-async function objectFile(objectId) {
-  if(!objectId) throw Object.assign(new Error('缺少对象 id'),{httpStatus:404});
-  const object=await domain.getObject(objectId);
+async function objectFile(ref) {
+  const virtualPath=ref&&ref.virtual_path;
+  if(!virtualPath) throw Object.assign(new Error('缺少逻辑路径'),{httpStatus:404});
+  const object=await domain.getObject(virtualPath, ref.owner);
   const file=await realpath(object.physical_path);
   const root=await realpath(pipelinesRoot);
   if(!file.startsWith(root+path.sep))throw Object.assign(new Error('对象路径超出存储枢纽'),{httpStatus:403});
   const info=await stat(file);
   if(!info.isFile())throw Object.assign(new Error('对象不是文件'),{httpStatus:404});
-  return {file,info,name:path.basename(object.virtual_path||'')};
+  return {file,info,name:path.basename(object.virtual_path||virtualPath)};
 }
 async function summaryObject(jobId, output) {
   const ref=output?.summary;
-  if(!ref?.object_id) return null;
-  const {file}=await objectFile(ref.object_id);
+  if(!ref?.virtual_path) return null;
+  const {file}=await objectFile(ref);
   const summary=JSON.parse(await readFile(file,'utf8'));
   return summary?.outputs && typeof summary.outputs==='object' ? summary.outputs : null;
 }
@@ -165,7 +166,7 @@ async function artifactFile(jobId,field) {
   if(!artifactFields.includes(field))throw Object.assign(new Error('不支持的产物字段'),{httpStatus:400});
   const output=await jobOutput(jobId);
   const ref=(output?.objects||{})[field];
-  if(ref?.object_id) return objectFile(ref.object_id);
+  if(ref?.virtual_path) return objectFile(ref);
   // 迁移期回落：旧任务没有对象登记，仍按域根工作目录里的 summary 路径读。
   const {base,dir}=await jobDir(jobId),summary=JSON.parse(await readFile(path.join(dir,'pipeline_summary.json'),'utf8'));
   const raw=summary?.outputs?.[field];
