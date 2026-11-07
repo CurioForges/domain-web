@@ -13,7 +13,7 @@ export function LogCard({record,startedAt,endedAt,outcome,frozenAt,estimatedEnd,
   const nested=entries??(records?.length>1?records.map((row,index)=>({key:`${row.id??row.ts}:${index}`,record:row,displayMode:'record'})):[]);
   const mode=displayMode??logCardMode(record),phase=phaseState(record.phase),state=progressState(record);
   const start=startedAt??(phase.label==='开始'?record.ts:null);
-  const end=endedAt??(['结束','失败','已取消','已中断'].includes(phase.label)?record.ts:null);
+  const end=endedAt??(['已完成','已失败','已取消','已中断'].includes(phase.label)?record.ts:null);
   const [clock,setClock]=useState(Date.now()/1000),[selected,setSelected]=useState(null),[failed,setFailed]=useState('');
   useEffect(()=>{if(fixedNow!==undefined||mode!=='lifecycle'||start==null||end!=null||frozenAt!=null)return;setClock(Date.now()/1000);const timer=setInterval(()=>setClock(Date.now()/1000),50);return()=>clearInterval(timer);},[mode,start,end,fixedNow,frozenAt]);
   const files=useMemo(()=>extractLogFiles(record.message),[record.message]);
@@ -45,7 +45,7 @@ export function LogCard({record,startedAt,endedAt,outcome,frozenAt,estimatedEnd,
   const duration=start==null?null:(end??frozenAt??fixedNow??clock)-start;
   return <article className={`log-card log-card-${mode}`} aria-label="日志卡片" data-mode={mode}>
     <header className="log-card-header"><span className="log-card-mark"><Icon name={mode==='progress'?'sliders':mode==='lifecycle'?'play':'book'} size={16}/></span><strong>{record.source_domain||'未知来源'}<span> / {record.component||'—'}</span></strong><Badge tone={tone}>{level||'INFO'}</Badge>{mode==='lifecycle'&&<strong className="log-card-timer" aria-label="阶段计时">{duration==null?'耗时未知':`${estimatedEnd?'≤ ':''}${elapsedLabel(duration)}`}</strong>}{mode==='progress'&&!state.indeterminate&&<span className="log-card-percent">{Number.isFinite(state.value)?`${state.value}%`:'—'}</span>}<time>{logTimeFormatter.format(new Date(record.ts*1000))}</time></header>
-    <div className={`log-card-body ${file?'has-media':''}`}><div className="log-card-content"><div className="log-card-kind"><span>{mode==='progress'?'实时进度':mode==='lifecycle'?'生命周期':'运行日志'}</span>{mode==='lifecycle'&&<><Badge tone={['failed','interrupted'].includes(outcome)?'danger':outcome==='unknown'?'warning':phase.tone}>{({failed:'执行失败',cancelled:'已取消',interrupted:'已中断',unknown:'状态待确认'})[outcome]||(end!=null?'已结束':phase.label==='开始'?'运行中':phase.label)}</Badge></>}{mode==='progress'&&<Badge tone={state.tone}>{state.label}</Badge>}</div>
+    <div className={`log-card-body ${file?'has-media':''}`}><div className="log-card-content"><div className="log-card-kind"><span>{mode==='progress'?'实时进度':mode==='lifecycle'?'生命周期':'运行日志'}</span>{mode==='lifecycle'&&<><Badge tone={['failed','interrupted'].includes(outcome)?'danger':outcome==='unknown'?'warning':phase.tone}>{({completed:'已完成',failed:'已失败',cancelled:'已取消',interrupted:'已中断',unknown:'状态待确认'})[outcome]||(end!=null?'已完成':phase.label==='开始'?'运行中':phase.label)}</Badge></>}{mode==='progress'&&<Badge tone={state.tone}>{state.label}</Badge>}</div>
     <p className="log-card-message">{record.message}</p>
     {stages?.total>0&&mode!=='progress'&&<div className="log-card-stages"><Progress value={Math.round(((stages.completed+(stages.failed||0))/stages.total)*100)} label={`阶段 ${stages.completed}/${stages.total}${stages.failed?` · ${stages.failed} 失败`:''}`} /></div>}
     {mode==='lifecycle'&&record.phase&&<code className="log-card-phase">{record.phase}</code>}
