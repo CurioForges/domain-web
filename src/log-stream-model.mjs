@@ -154,10 +154,10 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
       endedAt: cycle.end?.ts,
       outcome: cycle.end ? (String(cycle.end.phase).includes(':fail:') ? 'failed' : 'completed') : undefined,
       // 周期内所有日志行都保留在这个周期下(含周期自身的开始/收口行),不静默丢弃任何记录。
-      records: [...new Set(cycle.rows)].sort((a, b) => a.ts - b.ts),
-      entries: (cycle.children || []).map(entryFor),
+      records: [...new Set(cycle.rows)].sort((a, b) => b.ts - a.ts),
+      ...((cycle.children || []).length ? {entries: cycle.children.map(entryFor)} : {}),
     });
-    const entries = cycles.map(entryFor);
+    const entries = cycles.map(entryFor).sort((a, b) => b.startedAt - a.startedAt);
 
     if (entries.length && group.loose.length) entries[entries.length - 1].records.push(...group.loose);
     // 中断判定:只作为"进程被强杀、永远不会来收口行"的兜底。
@@ -182,7 +182,7 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
 
     // 调用自身的边界行(开始/收口):卡片正文已概括,但原始记录仍保留在卡片下,不丢行。
     const boundaryRows = group.rows.filter(r => phaseInfo(r.phase)?.kind === group.kind);
-    const cardRecords = [...boundaryRows, ...group.loose].sort((a, b) => a.ts - b.ts);
+    const cardRecords = [...boundaryRows, ...group.loose].sort((a, b) => b.ts - a.ts);
 
     const engineCall = group.domain === 'engines' && group.kind === 'call';
     const doneMatch = String(ownFinish?.message || '').match(/完成\s*(\d+)\s*\/\s*(\d+)\s*项/);
@@ -213,7 +213,7 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
       outcome,
       // 引擎调用统一用进度卡：运行中显示计数，收口后显示绿色已完成/红色已失败。
       mode: engineCall ? 'progress' : ((isBatch && endedAt == null) ? 'progress' : 'lifecycle'),
-      entries,
+      entries: entries.length ? entries : undefined,
       records: cardRecords,
       record: engineCall ? {
         ...startRow,
