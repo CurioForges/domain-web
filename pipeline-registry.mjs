@@ -67,13 +67,23 @@ export class PipelineRegistry {
   accept(msg) {
     const next = validateSnapshot(msg.data);
     const current = this.snapshot;
-    // 代际只用于"是否需要刷新"的本地判断；声明本身按 revision 单调接收，不做跨代际匹配。
-    if (current && next.revision < current.revision) {
-      return { accepted: false, reason: 'stale_revision', revision: current.revision };
-    }
-    if (current && next.revision === current.revision) {
-      if (JSON.stringify(current.pipelines) !== JSON.stringify(next.pipelines)) throw new Error('同一 revision 的管线声明内容不一致');
-      return { accepted: true, duplicate: true, revision: current.revision };
+    // 同一 Runtime 实例内按 revision 单调接收；管线域滚动更新换代后 revision 会从 1 重来，
+    // 新 owner_epoch 必须重新接收，否则会把新声明当成“同 revision 内容不一致”拒绝。
+    if (current) {
+      const currentEpoch = Number(current.owner_epoch);
+      const nextEpoch = Number(next.owner_epoch);
+      if (nextEpoch < currentEpoch) {
+        return { accepted: false, reason: 'stale_epoch', owner_epoch: current.owner_epoch };
+      }
+      if (nextEpoch === currentEpoch) {
+        if (next.revision < current.revision) {
+          return { accepted: false, reason: 'stale_revision', revision: current.revision };
+        }
+        if (next.revision === current.revision) {
+          if (JSON.stringify(current.pipelines) !== JSON.stringify(next.pipelines)) throw new Error('同一 owner_epoch/revision 的管线声明内容不一致');
+          return { accepted: true, duplicate: true, revision: current.revision };
+        }
+      }
     }
     this.snapshot = next;
     this.lastAcceptedAt = new Date().toISOString();

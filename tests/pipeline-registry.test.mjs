@@ -51,6 +51,17 @@ test('低 revision 的推送被忽略，高 revision 覆盖', async () => {
   assert.equal(registry.accept(declaration('8', 6)).accepted, true);
 });
 
+test('管线域换代后 revision 从 1 重来仍接收新代际声明', async () => {
+  const {registry} = setup();
+  registry.onDomainStates([owner(8)]);
+  registry.accept(declaration('7', 5));
+  const result = registry.accept({data: {owner_epoch: '8', revision: 1, pipelines: [{id: 'video_translate_v2'}]}});
+  assert.equal(result.accepted, true);
+  const view = await registry.view();
+  assert.equal(view.pipeline_registry.owner_epoch, '8');
+  assert.deepEqual(view.pipelines.map(item => item.id), ['video_translate_v2']);
+});
+
 test('同一 revision 内容不一致时报错', () => {
   const {registry} = setup();
   registry.accept(declaration('7', 2));
