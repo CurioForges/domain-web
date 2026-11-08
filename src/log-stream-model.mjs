@@ -19,13 +19,22 @@ export {phaseInfo} from './log-model.mjs';
 const SCOPE = /^scope:([A-Za-z_]+):(.+)$/;
 const rowIdentity = row => row.id != null ? `id:${row.id}` : `live:${row.stream_key ?? `${row.ts}:${row.phase}:${row.message}`}`;
 
+// 旧版会话/进程内部日志没有 call_id，或使用了 session:load/unload 的非法状态；
+// 这些是历史 hub_logs 里的孤儿行，不能在现代卡片语法里配对，直接不作为卡片输入。
+const LEGACY_ENGINE_GAP = /^(?:load|infer|stage):(?:start|finish|fail|cancel|interrupted)$/;
+function isLegacyEngineGap(row) {
+  if (row?.source_domain !== 'engines') return false;
+  const phase = String(row.phase || '');
+  return phase.startsWith('session:') || LEGACY_ENGINE_GAP.test(phase);
+}
+
 export function buildLogCards(rows, {progress = [], runtime = null, filters = {}} = {}) {
   const groups = new Map();
   const plain = [];
   const scoped = [];
   const seen = new Set();
 
-  for (const row of [...rows].sort((a, b) => a.ts - b.ts || (a.id || 0) - (b.id || 0))) {
+  for (const row of [...rows].filter(row => !isLegacyEngineGap(row)).sort((a, b) => a.ts - b.ts || (a.id || 0) - (b.id || 0))) {
     // 同一条记录可能被实时流与历史页各送一次;重复会让周期数翻倍,这里按身份去重。
     const identity = rowIdentity(row);
     if (seen.has(identity)) continue;
