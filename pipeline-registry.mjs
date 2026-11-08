@@ -65,30 +65,16 @@ export class PipelineRegistry {
   }
 
   accept(msg) {
-    const next = validateSnapshot(msg.data);
-    const current = this.snapshot;
-    // 同一 Runtime 实例内按 revision 单调接收；管线域滚动更新换代后 revision 会从 1 重来，
-    // 新 owner_epoch 必须重新接收，否则会把新声明当成“同 revision 内容不一致”拒绝。
-    if (current) {
-      const currentEpoch = Number(current.owner_epoch);
-      const nextEpoch = Number(next.owner_epoch);
-      if (nextEpoch < currentEpoch) {
-        return { accepted: false, reason: 'stale_epoch', owner_epoch: current.owner_epoch };
-      }
-      if (nextEpoch === currentEpoch) {
-        if (next.revision < current.revision) {
-          return { accepted: false, reason: 'stale_revision', revision: current.revision };
-        }
-        if (next.revision === current.revision) {
-          if (JSON.stringify(current.pipelines) !== JSON.stringify(next.pipelines)) throw new Error('同一 owner_epoch/revision 的管线声明内容不一致');
-          return { accepted: true, duplicate: true, revision: current.revision };
-        }
-      }
-    }
-    this.snapshot = next;
+    // 管线域是管线声明的唯一真源：消费者只做协议形状校验，不替源域做 owner_epoch/revision
+    // 仲裁，也不因新旧代际判断拒绝快照。代际与送达顺序由内核基础设施保证。
+    this.snapshot = validateSnapshot(msg.data);
     this.lastAcceptedAt = new Date().toISOString();
     this.lastError = null;
-    return { accepted: true, revision: next.revision, pipeline_count: next.pipelines.length };
+    return {
+      accepted: true,
+      revision: this.snapshot.revision,
+      pipeline_count: this.snapshot.pipelines.length,
+    };
   }
 
   optionsFor(reference, pipelines = this.snapshot?.pipelines || []) {

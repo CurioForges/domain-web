@@ -51,7 +51,7 @@ domain.handler('settings_register', async msg => {
   const pipelineSnapshot = await pipelineRegistry.view();
   return registerSettings(domain, msg, { resolveOptionsRef: ref => pipelineRegistry.optionsFor(ref, pipelineSnapshot.pipelines) });
 });
-domain.handler('pipeline_registry_update', msg => { /** 接收 Pipeline 域的 Durable 完整声明快照，并按 Runtime 代际/revision 幂等替换。 */ return pipelineRegistry.accept(msg); });
+domain.handler('pipeline_registry_update', msg => { /** 接收 Pipeline 域的 Durable 完整声明快照；源域是唯一真源，这里只做协议形状校验。 */ return pipelineRegistry.accept(msg); });
 domain.handler('settings_update', async msg => {
   if (typeof msg.source_domain !== 'string' || !msg.source_domain.trim()) throw new Error('设置更新请求无效');
   const pipelineSnapshot = await pipelineRegistry.view();

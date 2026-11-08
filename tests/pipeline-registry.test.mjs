@@ -44,11 +44,22 @@ test('管线域下线后清空声明，重新上线仍需等推送', async () =>
   assert.equal(view.pipeline_registry.ready, true);
 });
 
-test('低 revision 的推送被忽略，高 revision 覆盖', async () => {
+test('源域快照无条件替换：后到的快照生效', async () => {
   const {registry} = setup();
+  registry.onDomainStates([owner(7)]);
   registry.accept(declaration('7', 5));
-  assert.equal(registry.accept(declaration('7', 4)).accepted, false);
-  assert.equal(registry.accept(declaration('8', 6)).accepted, true);
+  assert.equal(registry.accept(declaration('7', 4)).accepted, true);
+  const view = await registry.view();
+  assert.equal(view.pipeline_registry.revision, 4);
+});
+
+test('源域快照无条件替换：同 revision 不同内容也直接接受', async () => {
+  const {registry} = setup();
+  registry.onDomainStates([owner(7)]);
+  registry.accept(declaration('7', 2));
+  assert.equal(registry.accept({data: {owner_epoch: '7', revision: 2, pipelines: [{id: 'other'}]}}).accepted, true);
+  const view = await registry.view();
+  assert.deepEqual(view.pipelines.map(item => item.id), ['other']);
 });
 
 test('管线域换代后 revision 从 1 重来仍接收新代际声明', async () => {
@@ -60,12 +71,6 @@ test('管线域换代后 revision 从 1 重来仍接收新代际声明', async (
   const view = await registry.view();
   assert.equal(view.pipeline_registry.owner_epoch, '8');
   assert.deepEqual(view.pipelines.map(item => item.id), ['video_translate_v2']);
-});
-
-test('同一 revision 内容不一致时报错', () => {
-  const {registry} = setup();
-  registry.accept(declaration('7', 2));
-  assert.throws(() => registry.accept({data: {owner_epoch: '7', revision: 2, pipelines: [{id: 'other'}]}}));
 });
 
 test('声明必须合法', () => {
