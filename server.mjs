@@ -176,7 +176,7 @@ async function artifactFile(jobId,field) {
   const {base,dir}=await jobDir(jobId),summary=JSON.parse(await readFile(path.join(dir,'pipeline_summary.json'),'utf8'));
   const raw=summary?.outputs?.[field];
   if(typeof raw!=='string'||!raw)throw Object.assign(new Error('任务没有该产物'),{httpStatus:404});
-  const candidate=path.resolve(projectRoot,raw);
+  const candidate=path.resolve(installRoot,raw);
   const file=await realpath(candidate);
   if(!file.startsWith(dir+path.sep)||!file.startsWith(base+path.sep))throw Object.assign(new Error('产物路径超出任务目录'),{httpStatus:403});
   const info=await stat(file);if(!info.isFile())throw Object.assign(new Error('产物不是文件'),{httpStatus:404});
