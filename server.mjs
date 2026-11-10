@@ -21,15 +21,13 @@ const domain = new AtelierDomain('web');
 // 实测参考（2026-11-04，修正前排查用）：publishers.tasks 100 条约 6.2s/708KB，
 // publishers.accounts 约 0.4s，其余处理器 0.1–0.5s。慢的处理器按域自身优化，不靠调用方放宽。
 const request=(target,type,params={},data={},options={}) => domain.request(target,type,params,data,options);
-const root = process.env.ATELIER_WEB_DIST
-  ? path.resolve(process.env.ATELIER_WEB_DIST)
-  : fileURLToPath(new URL('./dist', import.meta.url));
-const installRoot = process.env.ATELIER_INSTALL_ROOT
-  ? path.resolve(process.env.ATELIER_INSTALL_ROOT)
+const installRoot = process.env.ATELIER_ROOT
+  ? path.resolve(process.env.ATELIER_ROOT)
   : fileURLToPath(new URL('../../', import.meta.url));
-const projectRoot = process.env.ATELIER_PROJECT_ROOT
-  ? path.resolve(process.env.ATELIER_PROJECT_ROOT)
-  : path.join(installRoot, 'data');
+const root = process.env.ATELIER_ROOT
+  ? path.join(installRoot, 'dist')
+  : fileURLToPath(new URL('./dist', import.meta.url));
+const projectRoot = path.join(installRoot, 'data');
 const pipelinesRoot = path.join(projectRoot, 'pipelines');
 const jobsRoot = path.join(pipelinesRoot, 'jobs');
 const endpoint = domain.bindings?.http;
