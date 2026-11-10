@@ -1,0 +1,137 @@
+name: Build web artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Domain source SHA to build; empty means this workflow revision
+        required: false
+        default: ""
+      kernel_version:
+        description: Atelier Kernel version
+        required: true
+        default: "0.5.2"
+      sdk_version:
+        description: Atelier SDK version
+        required: true
+        default: "0.5.2"
+      artifact_release:
+        description: Release tag that holds immutable domain artifacts
+        required: true
+        default: "domain-artifacts"
+      force:
+        description: Rebuild even when the asset already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KERNEL_VERSION: ${{ inputs.kernel_version }}
+      SDK_VERSION: ${{ inputs.sdk_version }}
+      ARTIFACT_RELEASE: ${{ inputs.artifact_release }}
+      FORCE: ${{ inputs.force }}
+      SOURCE_SHA: ${{ inputs.source_sha != '' && inputs.source_sha || github.sha }}
+      PYTHON_VERSION: "3.11"
+      NODE_VERSION: "24"
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha != '' && inputs.source_sha || github.sha }}
+          path: repo/domains/web
+          fetch-depth: 1
+
+      - name: Check existing artifact
+        id: existing
+        shell: pwsh
+        run: |
+          $asset = "AtelierWeb-k$env:KERNEL_VERSION-s$env:SDK_VERSION-$env:SOURCE_SHA.zip"
+          "asset=$asset" >> $env:GITHUB_OUTPUT
+          $names = @()
+          gh release view $env:ARTIFACT_RELEASE --json assets --jq '.assets[].name' 2>$null | ForEach-Object { $names += $_ }
+          if (($env:FORCE -ne 'true') -and ($names -contains $asset)) {
+            "skip=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "skip=false" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Download Node SDK
+        if: steps.existing.outputs.skip != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.ATELIER_RELEASE_TOKEN || github.token }}
+        run: |
+          New-Item -ItemType Directory -Force repo/sdk | Out-Null
+          gh release download "v$env:SDK_VERSION" --repo NomadAnget/Atelier-Kernel --pattern "atelier-sdk-$env:SDK_VERSION.tgz" --dir repo/sdk --clobber
+          if (-not (Test-Path "repo/sdk/atelier-sdk-$env:SDK_VERSION.tgz")) { throw "SDK tgz missing" }
+
+      - uses: actions/setup-node@v4
+        if: steps.existing.outputs.skip != 'true'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/setup-python@v5
+        if: steps.existing.outputs.skip != 'true'
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install web dependencies
+        if: steps.existing.outputs.skip != 'true'
+        shell: pwsh
+        working-directory: repo/domains/web
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'npm run build failed' }
+
+      - name: Build Node SEA
+        if: steps.existing.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\repo\domains\web\packaging\build-web.ps1 -OutDir stage -RepoRoot (Resolve-Path .\repo).Path -Python python
+
+      - name: Create artifact metadata
+        if: steps.existing.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $payload = "stage/payload"
+          New-Item -ItemType Directory -Force $payload | Out-Null
+          Copy-Item stage/atelier-web.exe $payload -Force
+          Copy-Item stage/dist $payload -Recurse -Force
+          $meta = [ordered]@{
+            schema = 1
+            domain = 'web'
+            source_sha = $env:SOURCE_SHA
+            kernel_version = $env:KERNEL_VERSION
+            sdk_version = $env:SDK_VERSION
+            python_version = $env:PYTHON_VERSION
+            node_version = $env:NODE_VERSION
+            platform = 'win-x64'
+            payload = 'payload'
+            built_at = (Get-Date).ToUniversalTime().ToString('o')
+          }
+          $meta | ConvertTo-Json -Depth 5 | Set-Content stage/artifact.json -Encoding UTF8
+          $asset = "${{ steps.existing.outputs.asset }}"
+          Compress-Archive -Path stage/artifact.json, $payload -DestinationPath $asset -Force
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          $hash | Set-Content "$asset.sha256" -Encoding ASCII
+
+      - name: Publish artifact
+        if: steps.existing.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $asset = "${{ steps.existing.outputs.asset }}"
+          gh release view $env:ARTIFACT_RELEASE 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:ARTIFACT_RELEASE --title "Atelier domain artifacts" --notes "Immutable per-domain build artifacts keyed by source SHA, kernel and SDK." --prerelease
+          }
+          gh release upload $env:ARTIFACT_RELEASE $asset "$asset.sha256" --clobber
+
+
