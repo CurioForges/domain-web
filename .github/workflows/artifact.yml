@@ -87,8 +87,8 @@ jobs:
         shell: pwsh
         working-directory: repo/domains/web
         run: |
-          npm ci --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          npm install --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
           npm run build
           if ($LASTEXITCODE -ne 0) { throw 'npm run build failed' }
 
@@ -134,6 +134,7 @@ jobs:
             gh release create $env:ARTIFACT_RELEASE --title "Atelier domain artifacts" --notes "Immutable per-domain build artifacts keyed by source SHA, kernel and SDK." --prerelease
           }
           gh release upload $env:ARTIFACT_RELEASE $asset "$asset.sha256" --clobber
+
 
 
 
