@@ -154,6 +154,16 @@ async function objectFile(ref) {
   if(!info.isFile())throw Object.assign(new Error('对象不是文件'),{httpStatus:404});
   return {file,info,name:path.basename(object.virtual_path||virtualPath)};
 }
+async function jobSummary(jobId){
+  // 摘要已直接入库(store_pipelines / pipelines_job_summaries)，按 job_id 查记录即可。
+  try{
+    const result=await domain.storageQuery({domain:'pipelines',category:'pipelines_job_summaries',filter:{job_id:String(jobId)},limit:1});
+    const query=result?.data??result;
+    const rows=Array.isArray(query?.items)?query.items:[];
+    const outputs=rows[0]?.data?.outputs;
+    return outputs&&typeof outputs==='object'?outputs:null;
+  }catch{return null;}
+}
 async function summaryObject(jobId, output) {
   const ref=output?.summary;
   if(!ref?.virtual_path) return null;
@@ -277,7 +287,9 @@ const server = http.createServer(async (req, res) => {
       const response=await request('scheduler.get','Ephemeral',{}, {job_id:jobId});
       const job=response.data;
       let output=job.output||{},summaryAvailable=false;
-      try{
+      const storedSummary=await jobSummary(jobId);
+      if(storedSummary){output=storedSummary;summaryAvailable=true;}
+      else try{
         const objectOutput=await summaryObject(jobId,job.output||{});
         if(objectOutput){output=objectOutput;summaryAvailable=true;}
         else{
