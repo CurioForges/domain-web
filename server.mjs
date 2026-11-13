@@ -10,6 +10,7 @@ import { subtitleVtt } from './subtitle-format.mjs';
 import {SseChannel,eventTopics} from './sse-channel.mjs';
 import { listSettings, registerSettings, updateSettings } from './settings-store.mjs';
 import { PipelineRegistry } from './pipeline-registry.mjs';
+import { EnvironmentProgress } from './environment-progress.mjs';
 import { isPageRoute } from './src/route-manifest.mjs';
 const require = createRequire(import.meta.url);
 const { AtelierDomain } = require('atelier-sdk');
@@ -44,6 +45,20 @@ const logs = new KernelObservation(domain, {
 const maintenance = new MaintenanceObservation(domain);
 // 管线注册表只接收两类推送：管线域的声明（pipeline_registry_update）与内核的域状态快照。
 const pipelineRegistry = new PipelineRegistry(domain);
+// 引擎账本：发布包落在 <ATELIER_ROOT>/engine-root/.venvs，开发态落在仓库根 .venvs。
+const engineLedger = process.env.ATELIER_ROOT
+  ? path.join(installRoot, 'engine-root', '.venvs', 'engine-environments.json')
+  : path.join(installRoot, '.venvs', 'engine-environments.json');
+async function readEngineLedger() {
+  const raw = await readFile(engineLedger, 'utf8');
+  const entries = JSON.parse(raw);
+  return { ready: Object.keys(entries).length };
+}
+// 环境供给进度只由引擎域推送（web.env_progress）；没有推送时回落到读账本。
+const environment = new EnvironmentProgress(domain, {
+  readLedger: readEngineLedger,
+  onPublish: snapshot => events.publish('env', snapshot),
+});
 function inspectPipelineJob(jobId, stepName) {
   const data = { view: 'job', job_id: jobId };
   if (typeof stepName === 'string' && stepName.trim()) data.step_name = stepName.trim();
@@ -57,6 +72,7 @@ domain.handler('settings_register', async msg => {
   return registerSettings(domain, msg, { resolveOptionsRef: ref => pipelineRegistry.optionsFor(ref, pipelineSnapshot.pipelines) });
 });
 domain.handler('pipeline_registry_update', msg => { /** 接收 Pipeline 域的 Durable 完整声明快照；源域是唯一真源，这里只做协议形状校验。 */ return pipelineRegistry.accept(msg); });
+domain.handler('env_progress', msg => { /** 接收引擎域的环境供给进度（needed/ready/total/stage）；只校验形状并转发给界面。 */ return environment.accept(msg); });
 domain.handler('settings_update', async msg => {
   if (typeof msg.source_domain !== 'string' || !msg.source_domain.trim()) throw new Error('设置更新请求无效');
   const pipelineSnapshot = await pipelineRegistry.view();
@@ -123,6 +139,7 @@ domain.onObservation(event => {
   const previous = latestDomainSnapshot;
   const snapshot = rememberDomainSnapshot(event.details);
   if (snapshot) pipelineRegistry.onDomainStates(snapshot.domains);
+  if (snapshot) environment.onDomainStates(snapshot.domains);
   if (snapshot) {
     if (domainTopology(previous) !== domainTopology(snapshot)) invalidateAssemblySnapshot();
     events.publish('runtime', snapshot);
@@ -440,6 +457,7 @@ const server = http.createServer(async (req, res) => {
     if(req.method==='GET' && url.pathname==='/api/assembly'){
       return json(res,200,await readAssemblySnapshot());
     }
+    if(req.method==='GET' && url.pathname==='/api/environments')return json(res,200,await environment.view());
     if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { ok: true, domain: 'web', transport: 'named-endpoints', mode: 'component-showcase' });
     if (req.method === 'GET' && url.pathname === '/api/events') {
       const topics=eventTopics(url.searchParams);
@@ -447,6 +465,10 @@ const server = http.createServer(async (req, res) => {
       if(topics.has('runtime')){
         const current=latestDomainSnapshot;
         if(current)events.send(res,'runtime',current);
+      }
+      if(topics.has('env')){
+        const current=await environment.view();
+        events.send(res,'env',current);
       }
       return;
     }
@@ -505,7 +527,7 @@ async function listen() {
 let cleanupPromise;
 function cleanup() {
   if(cleanupPromise)return cleanupPromise;
-  pipelineRegistry.close();events.close();logs.close();maintenance.close();
+  pipelineRegistry.close();environment.close();events.close();logs.close();maintenance.close();
   cleanupPromise=new Promise(resolve=>server.close(resolve));return cleanupPromise;
 }
 async function stop() { cleanup();await domain.shutdown();process.exit(0); }
