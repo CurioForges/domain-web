@@ -4,7 +4,7 @@ Push-Location repo
 try {
   $pkgPath = 'package.json'
   $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
-  $dep = "file:../sdk/atelier-sdk-$env:SDK_VERSION.tgz"
+  $dep = "file:./sdk/atelier-sdk-$env:SDK_VERSION.tgz"
   if ($pkg.dependencies.'atelier-sdk') { $pkg.dependencies.'atelier-sdk' = $dep }
   else { $pkg.dependencies | Add-Member -Force -NotePropertyName 'atelier-sdk' -NotePropertyValue $dep }
   [System.IO.File]::WriteAllText((Join-Path (Get-Location) $pkgPath), ($pkg | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding($false)))
