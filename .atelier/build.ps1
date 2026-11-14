@@ -15,6 +15,12 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'npm run build failed' }
 } finally { Pop-Location }
 
+# build-web.ps1 需要 $OutDir/.web-build/node_modules/.bin/postject，先装好
+New-Item -ItemType Directory -Force 'stage/.web-build' | Out-Null
+Push-Location 'stage/.web-build'
+try { npm install postject --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw 'postject install failed' } }
+finally { Pop-Location }
+
 $shim = 'stage/.webroot'
 New-Item -ItemType Directory -Force "$shim/domains" | Out-Null
 if (Test-Path "$shim/domains/web") { Remove-Item "$shim/domains/web" -Recurse -Force -ErrorAction SilentlyContinue }
