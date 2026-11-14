@@ -86,7 +86,7 @@ $postject = Join-Path $build 'node_modules\.bin\postject.cmd'
 if (-not (Test-Path $postject)) {
     Push-Location $build
     try {
-        npm install postject --no-audit --no-fund
+        npm install --prefix $build postject --no-audit --no-fund
         if ($LASTEXITCODE -ne 0) { throw "npm install postject failed (exit $LASTEXITCODE)" }
     }
     finally { Pop-Location }
