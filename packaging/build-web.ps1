@@ -85,8 +85,15 @@ Copy-Item $nodeExe $target -Force
 $postject = Join-Path $build 'node_modules\.bin\postject.cmd'
 if (-not (Test-Path $postject)) {
     Push-Location $build
-    try { npm install postject --no-audit --no-fund }
+    try {
+        npm install postject --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw "npm install postject failed (exit $LASTEXITCODE)" }
+    }
     finally { Pop-Location }
+    if (-not (Test-Path $postject)) {
+        $cands = Get-ChildItem (Join-Path $build 'node_modules\.bin') -Filter 'postject*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }
+        throw "postject still missing; bin contents: $($cands -join ',')"
+    }
 }
 & $postject $target NODE_SEA_BLOB (Join-Path $build 'sea-prep.blob') --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
 if ($LASTEXITCODE -ne 0) { throw 'postject injection failed' }
