@@ -49,6 +49,13 @@ jobs:
           path: repo/domains/web
           fetch-depth: 1
 
+
+      - name: Prepare python
+        shell: pwsh
+        run: |
+          $py = 'F:\Atelier\_ci\_toolcache\Python\3.11.9\x64'
+          if (Test-Path $py) { "$py`n$py\Scripts" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+
       - name: Check existing artifact
         id: existing
         shell: pwsh
@@ -76,16 +83,6 @@ jobs:
           $sdkName = "atelier-sdk-$env:SDK_VERSION.tgz"
           $null = Gitea-DownloadAsset -Repo 'Atelier-Kernel' -Tag "v$env:SDK_VERSION" -Name $sdkName -OutDir repo/sdk
           if (-not (Test-Path "repo/sdk/atelier-sdk-$env:SDK_VERSION.tgz")) { throw "SDK tgz missing" }
-
-      - uses: actions/setup-node@v4
-        if: steps.existing.outputs.skip != 'true'
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - uses: actions/setup-python@v5
-        if: steps.existing.outputs.skip != 'true'
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install web dependencies
         if: steps.existing.outputs.skip != 'true'
