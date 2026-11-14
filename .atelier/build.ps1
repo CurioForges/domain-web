@@ -18,3 +18,4 @@ try {
 powershell -NoProfile -ExecutionPolicy Bypass -File .\repo\packaging\build-web.ps1 -OutDir stage -RepoRoot (Resolve-Path .\repo).Path -Python python
 if ($LASTEXITCODE -ne 0) { throw 'node SEA build failed' }
 'web build ready'
+# verify 175642
