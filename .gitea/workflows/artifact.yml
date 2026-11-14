@@ -63,7 +63,7 @@ jobs:
           $asset = "AtelierWeb-k$env:KERNEL_VERSION-s$env:SDK_VERSION-$env:SOURCE_SHA.zip"
           "asset=$asset" >> $env:GITHUB_OUTPUT
           $names = @()
-          if (-not (Test-Path .\gitea-release.ps1)) { Copy-Item repo\ci\gitea-release.ps1 -Force }; . .\gitea-release.ps1 -Repo 'atelier-web'
+          if (-not (Test-Path .\gitea-release.ps1)) { Copy-Item repo\ci\gitea-release.ps1 -Force }; . .\gitea-release.ps1 -Repo 'domain-web'
           $names = Gitea-ReleaseAssetNames -Tag $env:ARTIFACT_RELEASE
           if (($env:FORCE -ne 'true') -and ($names -contains $asset)) {
             "skip=true" >> $env:GITHUB_OUTPUT
@@ -79,9 +79,9 @@ jobs:
           GH_TOKEN: ${{ secrets.ATELIER_RELEASE_TOKEN || github.token }}
         run: |
           New-Item -ItemType Directory -Force repo/sdk | Out-Null
-          if (-not (Test-Path .\gitea-release.ps1)) { Copy-Item repo\ci\gitea-release.ps1 -Force }; . .\gitea-release.ps1 -Repo 'atelier-web'
+          if (-not (Test-Path .\gitea-release.ps1)) { Copy-Item repo\ci\gitea-release.ps1 -Force }; . .\gitea-release.ps1 -Repo 'domain-web'
           $sdkName = "atelier-sdk-$env:SDK_VERSION.tgz"
-          $null = Gitea-DownloadAsset -Repo 'Atelier-Kernel' -Tag "v$env:SDK_VERSION" -Name $sdkName -OutDir repo/sdk
+          $null = Gitea-DownloadAsset -Repo 'core-kernel' -Tag "v$env:SDK_VERSION" -Name $sdkName -OutDir repo/sdk
           if (-not (Test-Path "repo/sdk/atelier-sdk-$env:SDK_VERSION.tgz")) { throw "SDK tgz missing" }
 
       - name: Install web dependencies
@@ -131,7 +131,7 @@ jobs:
         shell: pwsh
         run: |
           $asset = "${{ steps.existing.outputs.asset }}"
-          if (-not (Test-Path .\gitea-release.ps1)) { Copy-Item repo\ci\gitea-release.ps1 -Force }; . .\gitea-release.ps1 -Repo 'atelier-web'
+          if (-not (Test-Path .\gitea-release.ps1)) { Copy-Item repo\ci\gitea-release.ps1 -Force }; . .\gitea-release.ps1 -Repo 'domain-web'
           $null = Gitea-EnsureRelease -Tag $env:ARTIFACT_RELEASE -Title 'Atelier domain artifacts' -Notes 'Immutable per-domain build artifacts keyed by source SHA, kernel and SDK.' -Prerelease
           $null = Gitea-UploadAsset -Tag $env:ARTIFACT_RELEASE -Path $asset -Clobber
           $null = Gitea-UploadAsset -Tag $env:ARTIFACT_RELEASE -Path "$asset.sha256" -Clobber
