@@ -100,6 +100,11 @@ if ($LASTEXITCODE -ne 0) { throw 'postject injection failed' }
 
 Remove-Item (Join-Path $OutDir 'dist') -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $webSrc 'dist') (Join-Path $OutDir 'dist') -Recurse -Force
+
+# 产物守卫：没有宿主 exe 的 web 包没有意义（0.0.1 就是这么发出去的纯静态包），
+# 缺任何一个都让构建失败，而不是打出一个装不起来的包。
+if (-not (Test-Path $target)) { throw "atelier-web.exe was not produced: $target" }
+if (-not (Test-Path (Join-Path $OutDir 'dist'))) { throw "dist was not produced in $OutDir" }
 if (-not $KeepBuild) {
     Remove-Item $build -Recurse -Force -ErrorAction SilentlyContinue
 }
