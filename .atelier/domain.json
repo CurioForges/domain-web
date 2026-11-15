@@ -1,4 +1,5 @@
 {
     "asset_prefix":  "AtelierWeb",
-    "domain":  "web"
+    "domain":  "web",
+    "kind":  "domain"
 }
