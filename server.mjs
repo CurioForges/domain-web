@@ -357,18 +357,26 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200,{...common,'Content-Length':info.size});if(req.method==='HEAD')return res.end();return createReadStream(file).pipe(res);
     }
     if(req.method==='GET' && url.pathname==='/api/component-batch-two'){
-      const requests=[['jobs','scheduler.list',{}],['channels','daemons.channels',{}],['sources','daemons.sources',{}],['videos','daemons.videos',{}],['pool','daemons.pool',{}],['accounts','publishers.accounts',{}],['tasks','publishers.tasks',{limit:100}]];
+      // publishers 是付费域：不在线/未装时**不问它**，返回空集合而不是 target_invalid。
+      // 判定读内核推来的域快照（domainIsActive），不额外轮询。
+      const publishersUp=domainIsActive('publishers');
+      const requests=[['jobs','scheduler.list',{}],['channels','daemons.channels',{}],['sources','daemons.sources',{}],['videos','daemons.videos',{}],['pool','daemons.pool',{}]];
+      if(publishersUp)requests.push(['accounts','publishers.accounts',{}],['tasks','publishers.tasks',{limit:100}]);
       const results=await Promise.allSettled(requests.map(([,target,data])=>request(target,'Ephemeral',{},data)));
       const result={errors:[]};results.forEach((entry,index)=>{const [key,target]=requests[index];if(entry.status==='fulfilled'){const data=entry.value.data;result[key]=key==='jobs'?data.jobs:key==='sources'?data.items:data;}else{result[key]=[];result.errors.push({target,error:entry.reason.message});}});
+      if(!publishersUp){result.accounts=[];result.tasks=[];}
       return json(res,200,result);
     }
     if(req.method==='GET' && url.pathname==='/api/component-batch-three'){
+      // publishers 不在线时跳过它的两个查询（accounts / publish_tasks），返回空集合。
+      // 这样页面刷新不会在后台反复撞 target_invalid，也不用前端轮询探测域是否还在。
+      const publishersUp=domainIsActive('publishers');
       const requests=[
         ['channels',()=>request('daemons.channels','Ephemeral')],
         ['videos',()=>request('daemons.videos','Ephemeral')],
-        ['accounts',()=>request('publishers.accounts','Ephemeral')],
+        ['accounts',publishersUp?()=>request('publishers.accounts','Ephemeral'):async()=>[]],
         ['jobs',()=>request('scheduler.list','Ephemeral')],
-        ['publish_tasks',()=>request('publishers.tasks','Ephemeral',{}, {kind:'publish',limit:500})],
+        ['publish_tasks',publishersUp?()=>request('publishers.tasks','Ephemeral',{}, {kind:'publish',limit:500}):async()=>[]],
         ['allocations',()=>request('daemons.schedule_pending','Ephemeral')],
         ['bindings',()=>domain.storageQuery({domain:'scheduler',category:'scheduler_channel_targets',limit:500})],
         ['terms',()=>domain.storageQuery({domain:'pipelines',category:'pipelines_glossary_terms',limit:2000})],
@@ -406,9 +414,11 @@ const server = http.createServer(async (req, res) => {
       return json(res,200,result);
     }
     if(req.method==='GET' && url.pathname==='/api/task-create-data'){
+      // 发布账号只有 publishers 在线才问；否则返回空且不写 accounts_error。
+      const publishersUp=domainIsActive('publishers');
       const [pipelineResult,accountsResult]=await Promise.allSettled([
         pipelineRegistry.view(),
-        request('publishers.accounts','Ephemeral'),
+        publishersUp?request('publishers.accounts','Ephemeral'):Promise.resolve({data:[]}),
       ]);
       const pipelineSnapshot=pipelineResult.status==='fulfilled'
         ? pipelineResult.value

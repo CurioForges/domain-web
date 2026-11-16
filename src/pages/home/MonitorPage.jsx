@@ -298,7 +298,9 @@ export default function MonitorPage() {
     getRuntimeAvailability,
   );
   const domainAvailable = runtimeAvailability.initialized ? isDomainAvailable('daemons') : null;
-  const publishersAvailable = isDomainAvailable('publishers');
+  // publishers 是付费域：内核没确认它 active（没装 / 没上线）时，跟发布相关的能力整块隐藏，
+  // 而不是让页面去请求一个不存在的域再拿 target_invalid。状态来自内核推送，前端不轮询。
+  const publishersAvailable = runtimeAvailability.initialized && isDomainAvailable('publishers');
   const [channels, setChannels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -1052,7 +1054,7 @@ export default function MonitorPage() {
             pipelineCatalogError={taskCatalogError}
             onChange={setDraft}
             editing={dialog.mode === 'edit'}
-            showPublishTargets={dialog.mode === 'edit' || !!probe?.probe_id}
+            showPublishTargets={publishersAvailable && (dialog.mode === 'edit' || !!probe?.probe_id)}
             channelPlatform={dialog.channel?.platform || probe?.platform || ''}
             sessionAccounts={sessionAccounts}
             sessionAccountsLoading={sessionAccountsLoading}
