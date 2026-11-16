@@ -1,7 +1,7 @@
 {
-  "version": "0.0.2",
-  "source_sha": "27887c1ef6412acd65967b43a926dad32b1c5091",
-  "kernel": "0.0.1",
-  "sdk": "0.0.1",
-  "updated": "2026-11-15T01:04:49Z"
+  "version": "0.0.3",
+  "source_sha": "33fa20d317ec576aba082db309f8c4b51db50115",
+  "kernel": "0.0.2",
+  "sdk": "0.0.2",
+  "updated": "2026-11-16T05:33:17Z"
 }
