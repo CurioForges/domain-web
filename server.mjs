@@ -100,6 +100,24 @@ function domainIsActive(domainId) {
   if (!state) return true; // 还没有快照时交给内核判定，不额外发查询
   return String(state.status || '').toLowerCase() === 'active';
 }
+/**
+ * 域是否**存在且在线**（付费域门禁用）。
+ *
+ * 只看 SSE 快照不够：内核在拓扑没变化时不会主动推 DomainStateSnapshot，
+ * 于是"从来没收到过快照"会被误当成"在线"，付费域没装也照样去调用、拿 target_invalid。
+ * 这里以 `/api/assembly` 的内核 runtime 回执为准（有缓存，拓扑变化才失效），
+ * 快照事件只负责后续增量刷新。问不到内核时按不可用处理：宁可不显示，也不打无谓的调用。
+ */
+async function domainAvailable(domainId) {
+  try {
+    const snapshot = await readAssemblySnapshot();
+    const state = (snapshot?.domains || []).find(item => item?.domain_id === domainId);
+    if (!state) return false;
+    return String(state.status || '').toLowerCase() === 'active';
+  } catch {
+    return false;
+  }
+}
 function domainTopology(snapshot) {
   return JSON.stringify((snapshot?.domains || [])
     .map(({ domain_id, instance_id, generation, status }) => [domain_id, instance_id ?? null, generation ?? null, status])
@@ -358,8 +376,8 @@ const server = http.createServer(async (req, res) => {
     }
     if(req.method==='GET' && url.pathname==='/api/component-batch-two'){
       // publishers 是付费域：不在线/未装时**不问它**，返回空集合而不是 target_invalid。
-      // 判定读内核推来的域快照（domainIsActive），不额外轮询。
-      const publishersUp=domainIsActive('publishers');
+      // 判定读内核 runtime 回执（domainAvailable），不额外轮询。
+      const publishersUp=await domainAvailable('publishers');
       const requests=[['jobs','scheduler.list',{}],['channels','daemons.channels',{}],['sources','daemons.sources',{}],['videos','daemons.videos',{}],['pool','daemons.pool',{}]];
       if(publishersUp)requests.push(['accounts','publishers.accounts',{}],['tasks','publishers.tasks',{limit:100}]);
       const results=await Promise.allSettled(requests.map(([,target,data])=>request(target,'Ephemeral',{},data)));
@@ -370,7 +388,7 @@ const server = http.createServer(async (req, res) => {
     if(req.method==='GET' && url.pathname==='/api/component-batch-three'){
       // publishers 不在线时跳过它的两个查询（accounts / publish_tasks），返回空集合。
       // 这样页面刷新不会在后台反复撞 target_invalid，也不用前端轮询探测域是否还在。
-      const publishersUp=domainIsActive('publishers');
+      const publishersUp=await domainAvailable('publishers');
       const requests=[
         ['channels',()=>request('daemons.channels','Ephemeral')],
         ['videos',()=>request('daemons.videos','Ephemeral')],
@@ -415,7 +433,7 @@ const server = http.createServer(async (req, res) => {
     }
     if(req.method==='GET' && url.pathname==='/api/task-create-data'){
       // 发布账号只有 publishers 在线才问；否则返回空且不写 accounts_error。
-      const publishersUp=domainIsActive('publishers');
+      const publishersUp=await domainAvailable('publishers');
       const [pipelineResult,accountsResult]=await Promise.allSettled([
         pipelineRegistry.view(),
         publishersUp?request('publishers.accounts','Ephemeral'):Promise.resolve({data:[]}),
