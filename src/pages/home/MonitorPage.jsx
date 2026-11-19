@@ -24,6 +24,7 @@ import { readChannelPublishTargets } from '../../composites/ChannelPublishBindin
 import { invokeHandler } from '../../api/handler-call.mjs';
 import { probeTaskSource } from '../../api/task-source.mjs';
 import { getRuntimeAvailability, subscribeRuntimeAvailability, isDomainAvailable } from '../../runtime-domains.mjs';
+import { publishTargetsVisible, effectivePublishFilter } from '../../monitor-publish-view.mjs';
 import { publisherText } from '../../publishers-view.mjs';
 import '../../styles/monitor.css';
 
@@ -298,9 +299,10 @@ export default function MonitorPage() {
     getRuntimeAvailability,
   );
   const domainAvailable = runtimeAvailability.initialized ? isDomainAvailable('daemons') : null;
-  // publishers 是付费域：内核没确认它 active（没装 / 没上线）时，跟发布相关的能力整块隐藏，
-  // 而不是让页面去请求一个不存在的域再拿 target_invalid。状态来自内核推送，前端不轮询。
-  const publishersAvailable = runtimeAvailability.initialized && isDomainAvailable('publishers');
+  // publishers 是付费域：可能没装，也可能装了没启动。内核快照里它不是 active 时，
+  // 发布目标这一整块（筛选器、卡片脚注、"未绑定"标签）都不该出现——不是"没绑定"，
+  // 而是这个能力不在。状态来自内核推送，前端不轮询。
+  const publishersAvailable = publishTargetsVisible(runtimeAvailability);
   const [channels, setChannels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -558,12 +560,17 @@ export default function MonitorPage() {
     })),
   ], [taskTypeIds, taskCatalog]);
   const filteredChannels = useMemo(() => channels.filter(channel => {
+    const targetFilter = effectivePublishFilter(runtimeAvailability, publishTargetFilter);
     if (taskTypeFilter && (channel.task_type || 'video_translate') !== taskTypeFilter) return false;
-    if (!publishTargetFilter) return true;
+    if (!targetFilter) return true;
     const targets = targetsByChannel.get(channel.channel_id) || [];
-    if (publishTargetFilter === '__unbound__') return targets.length === 0;
-    return targets.some(target => target.connection_id === publishTargetFilter);
-  }), [channels, publishTargetFilter, taskTypeFilter, targetsByChannel]);
+    if (targetFilter === '__unbound__') return targets.length === 0;
+    return targets.some(target => target.connection_id === targetFilter);
+  }), [channels, publishTargetFilter, runtimeAvailability, taskTypeFilter, targetsByChannel]);
+
+  useEffect(() => {
+    if (!publishersAvailable && publishTargetFilter) setPublishTargetFilter('');
+  }, [publishersAvailable, publishTargetFilter]);
 
   useEffect(() => {
     if (publishTargetFilter && publishTargetFilter !== '__unbound__' && !publishTargetIds.includes(publishTargetFilter)) {
@@ -889,17 +896,19 @@ export default function MonitorPage() {
           <Panel className="monitor-overview">
             <div className="monitor-overview-stat"><span>登记频道</span><strong>{loading ? '…' : channels.length}</strong></div>
             <div className="monitor-overview-stat"><span>正在监控</span><strong>{loading ? '…' : enabledCount}</strong></div>
-            <div className="monitor-overview-filter">
-              <Field label="发布目标">
-                <Select
-                  aria-label="按发布目标筛选监控源"
-                  value={publishTargetFilter}
-                  options={publishTargetOptions}
-                  disabled={publishDataPending || !!publishBindingsError}
-                  onChange={event => setPublishTargetFilter(event.target.value)}
-                />
-              </Field>
-            </div>
+            {publishersAvailable && (
+              <div className="monitor-overview-filter">
+                <Field label="发布目标">
+                  <Select
+                    aria-label="按发布目标筛选监控源"
+                    value={publishTargetFilter}
+                    options={publishTargetOptions}
+                    disabled={publishDataPending || !!publishBindingsError}
+                    onChange={event => setPublishTargetFilter(event.target.value)}
+                  />
+                </Field>
+              </div>
+            )}
             <div className="monitor-overview-filter">
               <Field label="任务类型">
                 <Select
@@ -911,8 +920,11 @@ export default function MonitorPage() {
               </Field>
             </div>
             <div className="monitor-overview-note">
-              {publishDataPending && <span className="monitor-source-filter-state" role="status">正在读取发布目标…</span>}
-              {publishBindingsError && <span className="monitor-source-filter-error" role="alert">发布目标读取失败：{publishBindingsError}</span>}
+              {publishDataPending && publishersAvailable && <span className="monitor-source-filter-state" role="status">正在读取发布目标…</span>}
+              {publishBindingsError && publishersAvailable && <span className="monitor-source-filter-error" role="alert">发布目标读取失败：{publishBindingsError}</span>}
+              {runtimeAvailability.initialized && !publishersAvailable && (
+                <span className="monitor-source-filter-state" role="status">发布域未安装或未启动，发布目标相关设置已隐藏。</span>
+              )}
               <p
                 className={pollStatus ? `monitor-overview-status ${pollStatus.tone}` : undefined}
                 title={pollStatus?.message}
@@ -959,7 +971,7 @@ export default function MonitorPage() {
                       { id: 'videos', label: `${videoPanel?.open ? '收起' : '查看'}视频${videoCount}`, onClick: () => toggleDiscoveredVideos(channel), expanded: !!videoPanel?.open, controls: `discovered-videos-${encodeURIComponent(channel.channel_id)}` },
                       { id: 'remove', label: '移除', variant: 'danger', onClick: () => setRemoveTarget(channel), disabled: busy },
                     ]}
-                    footerContent={<div className="monitor-publish-targets monitor-publish-targets-footer" aria-label="发布目标">
+                    footerContent={publishersAvailable ? (<div className="monitor-publish-targets monitor-publish-targets-footer" aria-label="发布目标">
                       <span className="monitor-publish-targets-label">发布目标</span>
                       {publishDataPending
                         ? <span className="monitor-session-account">读取中…</span>
@@ -972,7 +984,7 @@ export default function MonitorPage() {
                               </span>
                             ))
                             : <Badge tone="neutral">未绑定</Badge>}
-                    </div>}
+                    </div>) : null}
                     expandedContent={videoPanel?.open && (
                       <section className="monitor-discovered-videos" id={`discovered-videos-${encodeURIComponent(channel.channel_id)}`} aria-label={`${title}发现的视频`}>
                         <header className="monitor-discovered-videos-heading">
