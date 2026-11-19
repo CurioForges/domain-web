@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -6,7 +7,7 @@ import {createRequire} from 'node:module';
 import {build} from 'esbuild';
 
 test('point and range lists share full-row buttons, active intervals and precise labels',async()=>{
-  const bundle=await build({entryPoints:[new URL('../src/composites/TimedTextList.jsx',import.meta.url).pathname],bundle:true,platform:'node',format:'cjs',write:false,external:['react'],loader:{'.css':'empty'}});
+  const bundle=await build({entryPoints:[fileURLToPath(new URL('../src/composites/TimedTextList.jsx',import.meta.url))],bundle:true,platform:'node',format:'cjs',write:false,external:['react'],loader:{'.css':'empty'}});
   const module={exports:{}};new Function('require','module','exports',bundle.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);
   const {TimedTextList,formatTimelineTime}=module.exports;
   const chapters=Array.from({length:10},(_,i)=>({start:i*12,text:`第${i+1}章`}));

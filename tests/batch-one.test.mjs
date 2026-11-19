@@ -1,11 +1,12 @@
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createRequire} from 'node:module';
 import {build} from 'esbuild';
 test('batch one renders scheduler, task and publishers contracts without invented readiness',async()=>{
-  const bundle=await build({entryPoints:[new URL('../src/library.js',import.meta.url).pathname],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom'],loader:{'.css':'empty'}});const module={exports:{}};new Function('require','module','exports',bundle.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);const UI=module.exports;
+  const bundle=await build({entryPoints:[fileURLToPath(new URL('../src/library.js',import.meta.url))],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom'],loader:{'.css':'empty'}});const module={exports:{}};new Function('require','module','exports',bundle.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);const UI=module.exports;
   for(const name of ['TaskCard','PipelineSteps','SpecForm','PublishTargetPicker','TaskCreatePanel'])assert.equal(typeof UI[name],'function');
   const render=(name,props)=>renderToStaticMarkup(React.createElement(UI[name],props));
   const job={job_id:'actual-shape-id',status:'failed',task_type:'video_translate',attempt:1,params:{text:'真实结构'},percent:50,started_at:100,ended_at:102.5,error:'引擎退出'};
@@ -22,6 +23,6 @@ test('batch one renders scheduler, task and publishers contracts without invente
 });
 
 test('batch showcase renders safely before the first domain snapshot',async()=>{
-  const bundle=await build({entryPoints:[new URL('../src/showcase/BatchOneDemo.jsx',import.meta.url).pathname],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom'],loader:{'.css':'empty'}});const module={exports:{}};new Function('require','module','exports',bundle.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);
+  const bundle=await build({entryPoints:[fileURLToPath(new URL('../src/showcase/BatchOneDemo.jsx',import.meta.url))],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom'],loader:{'.css':'empty'}});const module={exports:{}};new Function('require','module','exports',bundle.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);
   const markup=renderToStaticMarkup(React.createElement(module.exports.default));assert.match(markup,/第一批/);assert.match(markup,/正在读取管线状态/);
 });

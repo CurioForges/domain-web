@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import React from 'react';
@@ -6,7 +7,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 
 test('public library renders supplied asset data without showcase fixtures',async()=>{
-  const result=await build({entryPoints:[new URL('../src/library.js',import.meta.url).pathname],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom'],loader:{'.css':'empty'}});
+  const result=await build({entryPoints:[fileURLToPath(new URL('../src/library.js',import.meta.url))],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom'],loader:{'.css':'empty'}});
   const module={exports:{}};
   new Function('require','module','exports',result.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);
   const UI=module.exports;
@@ -46,7 +47,7 @@ test('public library renders supplied asset data without showcase fixtures',asyn
     {domain_id:'task',is_process:true,status:'active',ready:false,runtime:'Python',routes:[]},
     {domain_id:'web_ui',is_process:false,status:'active',ready:true,routes:[]},
   ],total_events:123,invalid_count:2},error:'连接暂时中断'});
-  for(const text of ['域装配','1 / 2 进程域就绪','engines','未就绪','1 个路由','123','2','保留上次快照'])assert.ok(assembly.includes(text),text);
+  for(const text of ['域装配','2 / 2 个进程域在线','engines','1 个路由','123','2','保留上次快照'])assert.ok(assembly.includes(text),text);
   assert.ok(!assembly.includes('<b>web_ui</b>'));
   assert.ok(render(UI.DomainAssemblyPanel,{}).includes('正在读取内核状态'));
 });

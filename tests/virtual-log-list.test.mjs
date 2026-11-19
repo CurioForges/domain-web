@@ -1,8 +1,9 @@
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {createRequire} from 'node:module';
-const result=await build({entryPoints:[new URL('../src/composites/VirtualLogList.jsx',import.meta.url).pathname],bundle:true,platform:'node',format:'cjs',write:false,external:['react']});
+const result=await build({entryPoints:[fileURLToPath(new URL('../src/composites/VirtualLogList.jsx',import.meta.url))],bundle:true,platform:'node',format:'cjs',write:false,external:['react']});
 const module={exports:{}};new Function('require','module','exports',result.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);
 const {virtualRange}=module.exports;
 test('2000 retained log cards mount a bounded viewport, including the end of history',()=>{

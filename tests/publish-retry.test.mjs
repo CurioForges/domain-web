@@ -1,10 +1,11 @@
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createRequire} from 'node:module';
 import {build} from 'esbuild';
-const bundle=await build({entryPoints:[new URL('../src/composites/PublishRetryAction.jsx',import.meta.url).pathname],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom']});
+const bundle=await build({entryPoints:[fileURLToPath(new URL('../src/composites/PublishRetryAction.jsx',import.meta.url))],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom']});
 const mod={exports:{}};
 new Function('require','module','exports',bundle.outputFiles[0].text)(createRequire(import.meta.url),mod,mod.exports);
 const render=(task,busy=false)=>renderToStaticMarkup(React.createElement(mod.exports.PublishRetryAction,{task,busy,onRetry:()=>{throw Error('SSR must not execute retry');}}));
