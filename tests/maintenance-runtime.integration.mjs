@@ -17,8 +17,14 @@ test('native Kernel observations reach the maintenance API and SSE without chang
   const config=path.join(dir,'kernel_boot.json');
   const probe=`const {AtelierDomain}=require('atelier-sdk');const d=new AtelierDomain({domain:'maint_probe'});
     d.handler('ping',()=>({ready:true}));
-    d.handler('exercise',async()=>{d.logger.progress('正在验证',{key:'probe-progress',frac:.4});await d.telemetry.emitAsync('probe_latency_ms',12.5,{engine:'probe'});await d.notifyAsync('warning','验证通知','ProbeAlert',{used_percent:91.5});return {ok:true};});
-    d.handler('finish',()=>{d.logger.progress('验证失败',{key:'probe-progress',state:'failed'});return {ok:true};});d.run();`;
+    d.handler('exercise',async()=>{
+      // 进度行：内核只把 ephemeral+key 的日志记录进活动进度表（SDK 没有 logger.progress）。
+      d.logger.info('正在验证',{ephemeral:true,key:'probe-progress',frac:.4});
+      // 遥测：发到 kernel.telemetry，消息类型就是指标名，value 放在 data 里。
+      await d.send('kernel.telemetry','probe_latency_ms',{engine:'probe'},{value:12.5});
+      await d.notify('warning','验证通知','ProbeAlert',{used_percent:91.5});
+      return {ok:true};});
+    d.handler('finish',()=>{d.logger.info('验证失败',{ephemeral:true,key:'probe-progress',frac:1,done:true,state:'failed'});return {ok:true};});d.run();`;
   await writeFile(config,JSON.stringify({db_path:'kernel.db',web_ui_enabled:false,domains:[{domain_id:'maint_probe',command:process.execPath,args:['-e',probe],working_dir:root},{domain_id:'web',command:process.execPath,args:['server.mjs'],working_dir:root}]}));
   const child=spawn(process.env.ATELIER_TEST_KERNEL||path.join(root,'runtime/atelier-kernel'),['--config',config],{cwd:root,env:{...process.env,ATELIER_WEB_PORT:String(webPort)},stdio:['ignore','pipe','pipe']});
   let output='';child.stdout.on('data',chunk=>output+=chunk);child.stderr.on('data',chunk=>output+=chunk);

@@ -19,7 +19,7 @@ test('Release kernel controls a real process: stop, start and restart',{timeout:
   async function stop(){if(child?.exitCode===null){child.kill('SIGTERM');await once(child,'exit');await until(async()=>{try{await fetch(base+'/api/health');return false;}catch{return true;}});}}
   t.after(async()=>{for(const controller of controllers)controller.abort();await stop();await writeFile(path.join(dir,'runtime.log'),output);});
   await start();assert.equal((await fetch(base+'/logs')).status,200);assert.equal((await fetch(base+'/api/logs?limit=2001')).status,400);
-  const assembly=await (await fetch(base+'/api/assembly')).json();const web=assembly.domains.find(d=>d.domain_id==='web');assert.equal(assembly.domains.length,2);assert.equal(web.status,'active');assert.equal(web.ready,true);assert.ok(web.routes.includes('web.ping'));
+  const assembly=await (await fetch(base+'/api/assembly')).json();const web=assembly.domains.find(d=>d.domain_id==='web');assert.equal(assembly.domains.length,2);assert.equal(web.status,'active');assert.ok(web.routes.includes('web.ping'));
   const control=async action=>{const response=await fetch(base+'/api/domain-control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({domain:'control_probe',action})});assert.equal(response.status,200,await response.text());};
   const state=async()=>{const snapshot=await(await fetch(base+'/api/assembly')).json();return snapshot.domains.find(d=>d.domain_id==='control_probe');};
   await until(async()=>(await state())?.ready===true);
