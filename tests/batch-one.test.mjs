@@ -10,7 +10,7 @@ test('batch one renders scheduler, task and publishers contracts without invente
   for(const name of ['TaskCard','PipelineSteps','SpecForm','PublishTargetPicker','TaskCreatePanel'])assert.equal(typeof UI[name],'function');
   const render=(name,props)=>renderToStaticMarkup(React.createElement(UI[name],props));
   const job={job_id:'actual-shape-id',status:'failed',task_type:'video_translate',attempt:1,params:{text:'真实结构'},percent:50,started_at:100,ended_at:102.5,error:'引擎退出'};
-  const card=render('TaskCard',{job,onAction:()=>{}});assert.match(card,/50%/);assert.match(card,/2.50 秒/);assert.match(card,/重试/);assert.match(card,/引擎退出/);assert.ok(!card.includes('取消</button>'));
+  const card=render('TaskCard',{job,onAction:()=>{}});assert.match(card,/50%/);assert.match(card,/2.50 秒/);assert.match(card,/重试/);assert.match(card,/引擎退出/);assert.ok(!/<button[^>]*>\s*取消<\/button>/.test(card.replace(/<dialog[\s\S]*?<\/dialog>/g,'')),'失败任务的动作区不该出现取消');
   const covered=render('TaskCard',{job,media:{title:'采集视频标题',thumbnail:'/media/actual-cover.jpg',duration:125,channel_name:'实际频道'}});assert.match(covered,/src="\/media\/actual-cover.jpg"/);assert.match(covered,/采集视频标题/);assert.match(covered,/实际频道/);assert.match(covered,/2:05.00/);assert.match(covered,/任务 ID/);assert.match(render('TaskCard',{job}),/暂无视频封面/);
   const definition={id:'video_translate',label:'管线',steps:[{id:'prepare',label:'准备',engine:'WhisperEngine'},{id:'analyze',label:'分析'}]};
   const steps=render('PipelineSteps',{definition,run:{attempt:2,status:'running',steps:[{id:'prepare',status:'cached',duration_ms:7,message_id:'msg_123'}]},checkpoints:[{step_name:'prepare'}]});for(const word of ['复用检查点','7 ms','有检查点','待执行','msg_123'])assert.ok(steps.includes(word));

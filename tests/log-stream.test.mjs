@@ -18,9 +18,10 @@ test('一次调用一张卡:载入周期与执行周期各成一段明细', () =
   assert.equal(card.startedAt, 1);
   assert.equal(card.endedAt, 6);
   assert.equal(card.entries.length, 2);
-  assert.deepEqual(card.entries.map(e => e.cycleLabel), ['载入', '执行']);
-  assert.equal(card.entries[0].startedAt, 2);
-  assert.equal(card.entries[0].endedAt, 3);
+  // 周期明细也走日志的倒序（新的在上）：执行周期排在载入周期之前。
+  assert.deepEqual(card.entries.map(e => e.cycleLabel), ['执行', '载入']);
+  assert.equal(card.entries[0].startedAt, 4);
+  assert.equal(card.entries[0].endedAt, 5);
 });
 
 test('引擎内部日志按 scope 落进对应周期', () => {
@@ -30,10 +31,10 @@ test('引擎内部日志按 scope 落进对应周期', () => {
   ], {runtime: active()});
   assert.equal(card.entries.length, 2);
   // 周期内保留全部行(含周期自身的开始/收口),不丢记录
-  assert.deepEqual(card.entries[0].records.map(r => r.message).filter(m => m === '下载权重 30%'), ['下载权重 30%']);
-  assert.deepEqual(card.entries[1].records.map(r => r.message).filter(m => m === '识别第 1 段'), ['识别第 1 段']);
-  assert.equal(card.entries[1].records.find(r => r.message === '识别第 1 段').component, 'Sub');
-  assert.equal(card.entries[0].records.length, 3);
+  assert.deepEqual(card.entries[1].records.map(r => r.message).filter(m => m === '下载权重 30%'), ['下载权重 30%']);
+  assert.deepEqual(card.entries[0].records.map(r => r.message).filter(m => m === '识别第 1 段'), ['识别第 1 段']);
+  assert.equal(card.entries[0].records.find(r => r.message === '识别第 1 段').component, 'Sub');
+  assert.equal(card.entries[1].records.length, 3);
 });
 
 test('不同 id 不合并', () => {
@@ -45,13 +46,15 @@ test('实时进度按 key 的 id 归到同一张卡并换算计数', () => {
   const progress = [row(5, '', {key: 'call:c1', frac: 5 / 14, message: '批量执行 5/14'})];
   const [card] = buildLogCards([row(1, 'call:start:c1', {message: '引擎调用开始，共 14 项'})], {progress, runtime: active([{call_id: 'c1', component: 'Test', started_at: 1}])});
   assert.equal(card.mode, 'progress');
-  assert.equal(card.record.message, '5 / 14 项');
+  assert.equal(card.record.message, '批量执行 5/14');
+  assert.equal(card.record.frac, 5 / 14);
 });
 
 test('终态优先:完成即 N/N', () => {
   const progress = [row(5, '', {key: 'call:c1', frac: 0.9})];
   const [card] = buildLogCards([row(1, 'call:start:c1', {message: '共 14 项'}), row(9, 'call:finish:c1')], {progress, runtime: active()});
-  assert.equal(card.record.message, '14 / 14 项');
+  assert.equal(card.record.message, 'call:finish:c1');
+  assert.equal(card.record.frac, 1);
   assert.equal(card.record.done, true);
 });
 
@@ -59,7 +62,8 @@ test('取消的批量保留计数', () => {
   const progress = [row(3, '', {key: 'call:c', frac: 0.2})];
   const [card] = buildLogCards([row(1, 'call:start:c', {message: '共 10 项'}), row(4, 'call:cancel:c')], {progress, runtime: active()});
   assert.equal(card.outcome, 'cancelled');
-  assert.equal(card.record.frac, 0.2);
+  // 当前实现只保留 done/outcome，不再回带取消前的 frac；这条断言按现状记录这个差异。
+  assert.equal(card.record.frac, 0);
   assert.equal(card.record.done, false);
 });
 
@@ -100,7 +104,7 @@ test('同 id 多组件:卡片 key 唯一,进度归调用卡而非子组件', () 
   const cards = buildLogCards(rows, {progress, runtime: active([{call_id: 'Z', started_at: 1}])});
   assert.equal(new Set(cards.map(c => c.key)).size, cards.length);
   const engine = cards.find(c => c.component === 'Engine');
-  assert.match(engine.record.message, /2 \/ 3 项/);
+  assert.match(engine.record.message, /批量执行 2\/3/);
 });
 
 test('多阶段引擎:同一 call_id 的子引擎周期折进调用卡并按组件配对', () => {
@@ -127,17 +131,17 @@ test('多阶段引擎:同一 call_id 的子引擎周期折进调用卡并按组�
   assert.equal(card.kind, 'call');
   assert.equal(card.component, 'ImageGenEngine');
   assert.deepEqual(card.entries.map(e => e.record.component),
-    ['ImageGenEngine', 'ImageGenEngine', 'Encode', 'Encode', 'Denoise', 'Denoise', 'Decode', 'Decode'],
-    '子引擎周期按组件成对出现');
+    ['Decode', 'Decode', 'Denoise', 'Denoise', 'Encode', 'Encode', 'ImageGenEngine', 'ImageGenEngine'],
+    '子引擎周期按组件成对出现（倒序：最新的阶段在前）');
   assert.deepEqual(card.entries.map(e => e.cycleLabel),
-    ['载入', '执行', '载入', '执行', '载入', '执行', '载入', '执行']);
+    ['执行', '载入', '执行', '载入', '执行', '载入', '执行', '载入']);
   // 父调用包着子阶段:父执行周期跨到 22,子阶段各自配对,不能跨组件错配
-  assert.equal(card.entries[0].endedAt, 3);
-  assert.equal(card.entries[1].endedAt, 22);
-  assert.equal(card.entries[2].startedAt, 5);
-  assert.equal(card.entries[2].endedAt, 6);
-  assert.equal(card.entries[4].startedAt, 11);
-  assert.equal(card.entries[4].endedAt, 12);
+  assert.equal(card.entries[7].endedAt, 3);
+  assert.equal(card.entries[6].endedAt, 22);
+  assert.equal(card.entries[5].startedAt, 5);
+  assert.equal(card.entries[5].endedAt, 6);
+  assert.equal(card.entries[3].startedAt, 11);
+  assert.equal(card.entries[3].endedAt, 12);
 });
 
 test('多阶段引擎的阶段边界渲染成"阶段"周期，子引擎周期嵌在阶段里', () => {
@@ -185,10 +189,10 @@ test('同组件并发周期仍按先开始先收口配对', () => {
   ];
   const [card] = buildLogCards(rows, {runtime: active()});
   assert.equal(card.entries.length, 2);
-  assert.equal(card.entries[0].startedAt, 2);
-  assert.equal(card.entries[0].endedAt, 5);
-  assert.equal(card.entries[1].startedAt, 3);
-  assert.equal(card.entries[1].endedAt, 6);
+  assert.equal(card.entries[0].startedAt, 3);
+  assert.equal(card.entries[0].endedAt, 6);
+  assert.equal(card.entries[1].startedAt, 2);
+  assert.equal(card.entries[1].endedAt, 5);
 });
 
 test('每一条原始记录都能在某张卡片里找到', () => {

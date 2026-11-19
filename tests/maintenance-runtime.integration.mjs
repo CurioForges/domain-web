@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import net from 'node:net';
-const root=fileURLToPath(new URL('../../../',import.meta.url));
+const root=fileURLToPath(new URL('../',import.meta.url));
 async function port(){const server=net.createServer();server.listen(0,'127.0.0.1');await once(server,'listening');const value=server.address().port;await new Promise(resolve=>server.close(resolve));return value;}
 async function until(fn){for(let i=0;i<120;i++){const result=await fn();if(result)return result;await new Promise(resolve=>setTimeout(resolve,50));}throw new Error('开发维护运行验证超时');}
 
@@ -19,7 +19,7 @@ test('native Kernel observations reach the maintenance API and SSE without chang
     d.handler('ping',()=>({ready:true}));
     d.handler('exercise',async()=>{d.logger.progress('正在验证',{key:'probe-progress',frac:.4});await d.telemetry.emitAsync('probe_latency_ms',12.5,{engine:'probe'});await d.notifyAsync('warning','验证通知','ProbeAlert',{used_percent:91.5});return {ok:true};});
     d.handler('finish',()=>{d.logger.progress('验证失败',{key:'probe-progress',state:'failed'});return {ok:true};});d.run();`;
-  await writeFile(config,JSON.stringify({db_path:'kernel.db',web_ui_enabled:false,domains:[{domain_id:'maint_probe',command:process.execPath,args:['-e',probe],working_dir:path.join(root,'domains/web')},{domain_id:'web',command:process.execPath,args:['server.mjs'],working_dir:path.join(root,'domains/web')}]}));
+  await writeFile(config,JSON.stringify({db_path:'kernel.db',web_ui_enabled:false,domains:[{domain_id:'maint_probe',command:process.execPath,args:['-e',probe],working_dir:root},{domain_id:'web',command:process.execPath,args:['server.mjs'],working_dir:root}]}));
   const child=spawn(process.env.ATELIER_TEST_KERNEL||path.join(root,'runtime/atelier-kernel'),['--config',config],{cwd:root,env:{...process.env,ATELIER_WEB_PORT:String(webPort)},stdio:['ignore','pipe','pipe']});
   let output='';child.stdout.on('data',chunk=>output+=chunk);child.stderr.on('data',chunk=>output+=chunk);
   const abort=new AbortController();

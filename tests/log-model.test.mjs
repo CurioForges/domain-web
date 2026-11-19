@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mergeLogs,filterLogs,updateProgress,phaseInfo,phaseState,progressState} from '../src/log-model.mjs';
 test('phase and progress presentation distinguish all protocol states',()=>{
   assert.equal(phaseState('start').label,'开始');
-  assert.equal(phaseState('infer:finish:abc').label,'结束');
+  assert.equal(phaseState('infer:finish:abc').label,'已完成');
   assert.equal(phaseState('custom').label,'阶段');
   assert.equal(phaseInfo('environment:build'),null);
   assert.equal(phaseState('environment:build').label,'阶段');

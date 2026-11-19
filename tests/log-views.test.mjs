@@ -12,6 +12,6 @@ test('actual view components render lifecycle and four progress states',async()=
   for(const label of ['等待资源','42%','处理中','已完成','engines / WhisperEngine'])assert.ok(html.includes(label),label);
   assert.ok(html.includes('aria-valuenow="42"'));
   const phases=renderToStaticMarkup(React.createElement(LifecycleView,{rows:[{...base,phase:'environment:build',message:'环境安装输出'},{...base,phase:'infer:start:abc'},{...base,phase:'infer:finish:abc',ts:2}],onSelect:()=>{},date:String}));
-  assert.ok(phases.includes('开始'));assert.ok(phases.includes('结束'));assert.ok(!phases.includes('层级'));
+  assert.ok(phases.includes('开始'));assert.ok(phases.includes('已完成'));assert.ok(!phases.includes('层级'));
   assert.ok(!phases.includes('environment:build'));assert.ok(!phases.includes('环境安装输出'));
 });

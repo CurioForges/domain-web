@@ -7,13 +7,13 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import net from 'node:net';
-const root=fileURLToPath(new URL('../../../',import.meta.url));
+const root=fileURLToPath(new URL('../',import.meta.url));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function port(){const server=net.createServer();server.listen(0,'127.0.0.1');await once(server,'listening');const value=server.address().port;await new Promise(r=>server.close(r));return value;}
 async function until(fn){for(let i=0;i<100;i++){const result=await fn();if(result)return result;await sleep(50);}throw new Error('日志验证超时');}
 test('Release kernel controls a real process: stop, start and restart',{timeout:25000},async t=>{
   const dir=path.join(root,'tmp/logs-integration',randomUUID());await mkdir(dir,{recursive:true});const webPort=await port(),observerPort=await port(),base=`http://127.0.0.1:${webPort}`;
-  const config=path.join(dir,'kernel_boot.json');await writeFile(config,JSON.stringify({db_path:'kernel.db',web_ui_enabled:false,domains:[{domain_id:'control_probe',command:process.execPath,args:['-e',`const {AtelierDomain}=require('atelier-sdk');const d=new AtelierDomain({domain:'control_probe'});d.handler('ping',()=>({ready:true}));d.run();`],working_dir:path.join(root,'domains/web')},{domain_id:'web',command:process.execPath,args:['server.mjs'],working_dir:path.join(root,'domains/web')}]}));
+  const config=path.join(dir,'kernel_boot.json');await writeFile(config,JSON.stringify({db_path:'kernel.db',web_ui_enabled:false,domains:[{domain_id:'control_probe',command:process.execPath,args:['-e',`const {AtelierDomain}=require('atelier-sdk');const d=new AtelierDomain({domain:'control_probe'});d.handler('ping',()=>({ready:true}));d.run();`],working_dir:root},{domain_id:'web',command:process.execPath,args:['server.mjs'],working_dir:root}]}));
   let child,output='';const controllers=[];
   async function start(){child=spawn(process.env.ATELIER_TEST_KERNEL||path.join(root,'runtime/atelier-kernel'),['--config',config],{cwd:root,env:{...process.env,ATELIER_WEB_PORT:String(webPort),},stdio:['ignore','pipe','pipe']});child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);await until(async()=>{try{return (await fetch(base+'/api/logs')).ok;}catch{return false;}});}
   async function stop(){if(child?.exitCode===null){child.kill('SIGTERM');await once(child,'exit');await until(async()=>{try{await fetch(base+'/api/health');return false;}catch{return true;}});}}
