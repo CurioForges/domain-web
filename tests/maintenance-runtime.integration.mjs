@@ -15,7 +15,10 @@ test('native Kernel observations reach the maintenance API and SSE without chang
   const dir=path.join(root,'tmp/maintenance-integration',randomUUID());await mkdir(dir,{recursive:true});
   const webPort=await port(),base=`http://127.0.0.1:${webPort}`;
   const config=path.join(dir,'kernel_boot.json');
-  const probe=`const {AtelierDomain}=require('atelier-sdk');const d=new AtelierDomain({domain:'maint_probe'});
+  const probe=`const {AtelierDomain}=require('atelier-sdk');
+    // 必须用字符串形式：SDK 把入参原样存成 this.domain，日志的默认 component 取的就是它。
+    // 传对象会让 component 变成对象，内核按字符串反序列化失败，整条日志帧被丢弃。
+    const d=new AtelierDomain('maint_probe');
     d.handler('ping',()=>({ready:true}));
     d.handler('exercise',async()=>{
       // 进度行：内核只把 ephemeral+key 的日志记录进活动进度表（SDK 没有 logger.progress）。
