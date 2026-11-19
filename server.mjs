@@ -65,7 +65,7 @@ function inspectPipelineJob(jobId, stepName) {
   return request('pipelines.inspect', 'Ephemeral', {}, data);
 }
 const json = (res, code, data) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
-domain.handler('ping', msg => { /** 查询 Web 域状态；ComponentProbe 会记录真实内核消息探针日志。 */ if(msg.message_type==='ComponentProbe')domain.logger.info(`内核探针完成 message_id=${msg.message_id}`,{layer:'WEB',component:'SDK'});return { ok: true, domain: 'web', library: 'atelier-ui' }; });
+domain.handler('ping', msg => { if(msg.message_type==='ComponentProbe')domain.logger.info(`内核探针完成 message_id=${msg.message_id}`,{layer:'WEB',component:'SDK'});return { ok: true, domain: 'web', library: 'atelier-ui' }; }, '查询 Web 域状态；ComponentProbe 会记录真实内核消息探针日志。');
 domain.handler('event', msg => { /** 将域业务事件转发给已连接的浏览器 SSE 客户端，返回投递连接数。 */ return { delivered: events.publish('business',msg.data) }; });
 domain.handler('settings_register', async msg => {
   const pipelineSnapshot = await pipelineRegistry.view();
