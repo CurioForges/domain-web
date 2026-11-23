@@ -1,5 +1,5 @@
 .maintenance-page-panels{display:flex;flex-direction:column;gap:16px}
-.maintenance-observations{margin-top:16px;padding:20px;min-width:0}
+.maintenance-observations{padding:20px;min-width:0}
 .maintenance-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:16px;border-bottom:1px solid var(--line)}
 .maintenance-heading h2{margin:0;font-size:var(--text-title-small);font-weight:500}
 .maintenance-heading p,.maintenance-scope{color:var(--muted);font-size:var(--text-small);line-height:1.7}

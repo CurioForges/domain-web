@@ -1,4 +1,4 @@
-.scheduler-statistics-card{padding:22px;margin-top:14px;min-width:0}
+.scheduler-statistics-card{padding:22px;min-width:0}
 .scheduler-statistics-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:17px;border-bottom:1px solid var(--line)}
 .scheduler-statistics-title{display:flex;align-items:center;gap:11px;min-width:0}
 .scheduler-statistics-icon{display:grid;place-items:center;width:36px;height:36px;flex:none;border-radius:9px;background:var(--accent-soft);color:var(--accent)}
