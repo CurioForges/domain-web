@@ -15,7 +15,7 @@ test('same Release kernel provides live logs, persisted history, assembly and re
   const dir=path.join(root,'tmp/logs-integration',randomUUID());await mkdir(dir,{recursive:true});const webPort=await port(),observerPort=await port(),base=`http://127.0.0.1:${webPort}`;
   const config=path.join(dir,'kernel_boot.json');await writeFile(config,JSON.stringify({db_path:'kernel.db',web_ui_enabled:false,domains:[{domain_id:'web',command:process.execPath,args:['server.mjs'],working_dir:root}]}));
   let child,webPid,output='';const controllers=[];
-  async function start(){child=spawn(process.env.ATELIER_TEST_KERNEL||path.join(root,'runtime/atelier-kernel'),['--config',config],{cwd:root,env:{...process.env,ATELIER_WEB_PORT:String(webPort),},stdio:['ignore','pipe','pipe']});child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);await until(async()=>{try{return (await fetch(base+'/api/logs')).ok;}catch{return false;}});const assembly=await(await fetch(base+'/api/assembly')).json();webPid=assembly.domains.find(d=>d.domain_id==='web').process.pid;}
+  async function start(){child=spawn(process.env.ATELIER_TEST_KERNEL||path.join(root,'runtime/atelier-kernel'),['--config',config,'--headless'],{cwd:root,env:{...process.env,ATELIER_WEB_PORT:String(webPort),},stdio:['ignore','pipe','pipe']});child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);await until(async()=>{try{return (await fetch(base+'/api/logs')).ok;}catch{return false;}});const assembly=await(await fetch(base+'/api/assembly')).json();webPid=assembly.domains.find(d=>d.domain_id==='web').process.pid;}
   async function stop(){if(child?.exitCode===null&&child?.signalCode===null){
     // SIGTERM kills the Rust host without running Drop; reclaim only this fixture's recorded child.
     child.kill('SIGTERM');await once(child,'exit');
@@ -24,7 +24,7 @@ test('same Release kernel provides live logs, persisted history, assembly and re
   }}
   t.after(async()=>{for(const controller of controllers)controller.abort();await stop();await writeFile(path.join(dir,'runtime.log'),output);});
   await start();assert.equal((await fetch(base+'/logs')).status,200);assert.equal((await fetch(base+'/api/logs?limit=2001')).status,400);
-  const assembly=await (await fetch(base+'/api/assembly')).json();const web=assembly.domains.find(d=>d.domain_id==='web');assert.equal(assembly.domains.length,1);assert.equal(web.status,'active');assert.equal(web.ready,undefined);assert.ok(web.routes.includes('web.ping'));
+  const assembly=await (await fetch(base+'/api/assembly')).json();const web=assembly.domains.find(d=>d.domain_id==='web');assert.deepEqual(assembly.domains.filter(row=>row.is_process).map(row=>row.domain_id),['web']);assert.equal(web.status,'active');assert.equal(web.ready,undefined);assert.ok(web.routes.includes('web.ping'));
   const abort=new AbortController();controllers.push(abort);const stream=await fetch(base+'/api/logs/stream',{signal:abort.signal});assert.equal(stream.status,200);const reader=stream.body.getReader();let text='';
   const response=await fetch(base+'/api/probe',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const receipt=await response.json();
   while(!text.includes(receipt.message_id)){const {done,value}=await reader.read();if(done)break;text+=new TextDecoder().decode(value);}assert.ok(text.includes('内核探针完成'));assert.ok(text.includes('"source_domain":"web"'));abort.abort();

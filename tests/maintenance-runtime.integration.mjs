@@ -19,15 +19,37 @@ test('native Kernel observations reach the maintenance API and SSE without chang
     // 必须用字符串形式：SDK 把入参原样存成 this.domain，日志的默认 component 取的就是它。
     // 传对象会让 component 变成对象，内核按字符串反序列化失败，整条日志帧被丢弃。
     const d=new AtelierDomain('maint_probe');
-    d.handler('ping',()=>({ready:true}));
+    const contract = (purpose, result) => ({purpose, version: 1, messages: [{
+      message_type: 'Ephemeral', params_schema: {const: {}}, data_schema: {const: {}},
+      result_schema: {const: result}, example: {params: {}, data: {}, result},
+    }]});
+    d.handler('ping',()=>({ready:true}),contract('Check maintenance fixture readiness',{ready:true}));
     d.handler('exercise',async()=>{
       // 进度行：内核只把 ephemeral+key 的日志记录进活动进度表（SDK 没有 logger.progress）。
       d.logger.info('正在验证',{ephemeral:true,key:'probe-progress',frac:.4});
       // 遥测：发到 kernel.telemetry，消息类型就是指标名，value 放在 data 里。
       await d.send('kernel.telemetry','probe_latency_ms',{engine:'probe'},{value:12.5});
       await d.notify('warning','验证通知','ProbeAlert',{used_percent:91.5});
-      return {ok:true};});
-    d.handler('finish',()=>{d.logger.info('验证失败',{ephemeral:true,key:'probe-progress',frac:1,done:true,state:'failed'});return {ok:true};});d.run();`;
+      return {ok:true};},contract('Emit maintenance fixture events',{ok:true}));
+    d.handler('finish',()=>{d.logger.info('验证失败',{ephemeral:true,key:'probe-progress',frac:1,done:true,state:'failed'});return {ok:true};},contract('Finish maintenance fixture progress',{ok:true}));
+    d.handler('registration_checks', async () => {
+      for (const handlers of [
+        ['legacy_ping'],
+        [{...contract('Attempt to add a valid route',{ok:true}),name:'not_installed'},
+         {purpose:'Missing the version and messages',name:'incomplete'}],
+      ]) {
+        await require('node:assert/strict').rejects(
+          d.request('kernel.registry','RegisterHandlers',{handlers}),
+          error => error.status === 'contract_invalid',
+        );
+      }
+      const {routes} = await d.queryHandlers({domain:'maint_probe'});
+      require('node:assert/strict').deepEqual(routes.sort(),[
+        'maint_probe.exercise','maint_probe.finish','maint_probe.ping','maint_probe.registration_checks',
+      ]);
+      return {ok:true};
+    },contract('Verify atomic rejection of invalid registration batches',{ok:true}));
+    d.run();`;
   await writeFile(config,JSON.stringify({db_path:'kernel.db',web_ui_enabled:false,domains:[{domain_id:'maint_probe',command:process.execPath,args:['-e',probe],working_dir:root},{domain_id:'web',command:process.execPath,args:['server.mjs'],working_dir:root}]}));
   const child=spawn(process.env.ATELIER_TEST_KERNEL||path.join(root,'runtime/atelier-kernel'),['--config',config],{cwd:root,env:{...process.env,ATELIER_WEB_PORT:String(webPort)},stdio:['ignore','pipe','pipe']});
   let output='';child.stdout.on('data',chunk=>output+=chunk);child.stderr.on('data',chunk=>output+=chunk);
@@ -45,6 +67,7 @@ test('native Kernel observations reach the maintenance API and SSE without chang
     const response=await fetch(base+'/api/handler-result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message_id:sent.message_id,timeout:5})});
     assert.equal(response.status,200);return sent.message_id;
   };
+  await invoke('maint_probe.registration_checks');
   const messageId=await invoke('maint_probe.exercise');
   const snapshot=await until(()=>snapshots.find(item=>item.progress.some(row=>row.key==='probe-progress')&&item.telemetry.length&&item.notifications.length));
   assert.ok(snapshot.message_rates.length&&snapshot.message_rates.some(row=>row.count>0));

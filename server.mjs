@@ -11,6 +11,7 @@ import {SseChannel,eventTopics} from './sse-channel.mjs';
 import { listSettings, registerSettings, updateSettings } from './settings-store.mjs';
 import { PipelineRegistry } from './pipeline-registry.mjs';
 import { EnvironmentProgress } from './environment-progress.mjs';
+import { webContracts } from './handler-contracts.mjs';
 import { isPageRoute } from './src/route-manifest.mjs';
 const require = createRequire(import.meta.url);
 const { AtelierDomain } = require('atelier-sdk');
@@ -65,14 +66,14 @@ function inspectPipelineJob(jobId, stepName) {
   return request('pipelines.inspect', 'Ephemeral', {}, data);
 }
 const json = (res, code, data) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
-domain.handler('ping', msg => { if(msg.message_type==='ComponentProbe')domain.logger.info(`内核探针完成 message_id=${msg.message_id}`,{layer:'WEB',component:'SDK'});return { ok: true, domain: 'web', library: 'atelier-ui' }; }, '查询 Web 域状态；ComponentProbe 会记录真实内核消息探针日志。');
-domain.handler('event', msg => { /** 将域业务事件转发给已连接的浏览器 SSE 客户端，返回投递连接数。 */ return { delivered: events.publish('business',msg.data) }; });
+domain.handler('ping', msg => { if(msg.message_type==='ComponentProbe')domain.logger.info(`内核探针完成 message_id=${msg.message_id}`,{layer:'WEB',component:'SDK'});return { ok: true, domain: 'web', library: 'atelier-ui' }; }, webContracts.ping);
+domain.handler('event', msg => { /** 将域业务事件转发给已连接的浏览器 SSE 客户端，返回投递连接数。 */ return { delivered: events.publish('business',msg.data) }; }, webContracts.event);
 domain.handler('settings_register', async msg => {
   const pipelineSnapshot = await pipelineRegistry.view();
   return registerSettings(domain, msg, { resolveOptionsRef: ref => pipelineRegistry.optionsFor(ref, pipelineSnapshot.pipelines) });
-});
-domain.handler('pipeline_registry_update', msg => { /** 接收 Pipeline 域的 Durable 完整声明快照；源域是唯一真源，这里只做协议形状校验。 */ return pipelineRegistry.accept(msg); });
-domain.handler('env_progress', msg => { /** 接收引擎域的环境供给进度（needed/ready/total/stage）；只校验形状并转发给界面。 */ return environment.accept(msg); });
+}, webContracts.settings_register);
+domain.handler('pipeline_registry_update', msg => { /** 接收 Pipeline 域的 Durable 完整声明快照；源域是唯一真源，这里只做协议形状校验。 */ return pipelineRegistry.accept(msg); }, webContracts.pipeline_registry_update);
+domain.handler('env_progress', msg => { /** 接收引擎域的环境供给进度（needed/ready/total/stage）；只校验形状并转发给界面。 */ return environment.accept(msg); }, webContracts.env_progress);
 domain.handler('settings_update', async msg => {
   if (typeof msg.source_domain !== 'string' || !msg.source_domain.trim()) throw new Error('设置更新请求无效');
   const pipelineSnapshot = await pipelineRegistry.view();
@@ -80,7 +81,7 @@ domain.handler('settings_update', async msg => {
     resolveOptionsRef: ref => pipelineRegistry.optionsFor(ref, pipelineSnapshot.pipelines),
   });
   return { updated: true };
-});
+}, webContracts.settings_update);
 function normalizeDomainSnapshot(value) {
   if (!value || typeof value.stream_id !== 'string' || !value.stream_id
     || !Number.isFinite(value.revision) || !Array.isArray(value.domains)
