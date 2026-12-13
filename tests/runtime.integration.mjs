@@ -50,7 +50,7 @@ test('Release kernel hosts Node domain: HTTP, four-stage SSE and static boundari
   });
   assert.deepEqual(settings.receipt.data.registered, ['fixture']);
   assert.deepEqual((await call('settings_update', 'Durable', { section_id: 'fixture', patch: { enabled: true } })).receipt.data, { updated: true });
-  assert.deepEqual((await call('pipeline_registry_update', 'Durable', { owner_epoch: '1', revision: 1, pipelines: [] })).receipt.data,
+  assert.deepEqual((await call('pipeline_registry_update', 'Durable', { owner_epoch: '1', revision: 1, pipelines: [], engine_requirements: { engines: [], pipelines: {} } })).receipt.data,
     { accepted: true, revision: 1, pipeline_count: 0 });
   assert.deepEqual((await call('env_progress', 'Durable', { needed: [], ready: 0, total: 0, stage: 'idle' })).receipt.data,
     { accepted: true, ready: 0, total: 0, stage: 'idle' });
