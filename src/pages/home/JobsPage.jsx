@@ -17,8 +17,11 @@ import {
   TaskResultDrawer,
 } from '../../library';
 import { invokeHandler } from '../../api/handler-call.mjs';
+import { invokePublisherHandler } from '../../api/publishers.mjs';
 import { probeTaskSource } from '../../api/task-source.mjs';
 import { getRuntimeAvailability, subscribeRuntimeAvailability, isDomainAvailable } from '../../runtime-domains.mjs';
+import { publisherText } from '../../publishers-view.mjs';
+import { publishRetryTargets, retryPublishPayload } from '../../publish-retry.mjs';
 import '../../styles/jobs.css';
 
 const STATUS_OPTIONS = [
@@ -77,6 +80,7 @@ export default function JobsPage() {
   const [createData, setCreateData] = useState(null);
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState('');
+  const [retryConfirm, setRetryConfirm] = useState(null);
   const request = useRef({ controller: null, inFlight: false });
   const publisherAccountsRequested = useRef(false);
   const detailRequest = useRef(null);
@@ -246,6 +250,53 @@ export default function JobsPage() {
     }
   }, [refresh]);
 
+  const submitPublisherRetries = useCallback(async (job, targets, confirmUnverified) => {
+    setBusyJobs(current => new Set(current).add(job.job_id));
+    setActionError('');
+    try {
+      for (const target of targets) {
+        const next = await invokePublisherHandler(
+          'publish_retry',
+          retryPublishPayload(target.task_id, confirmUnverified && !target.allowed),
+          'Durable'
+        );
+        if (!next?.task_id || next.kind !== 'publish') throw new Error('重试接口未返回有效发布任务。');
+      }
+      await refresh({ quiet: true, force: true });
+    } catch (reason) {
+      setActionError(`重试发布失败：${reason.message || String(reason)}`);
+    } finally {
+      setBusyJobs(current => {
+        const next = new Set(current);
+        next.delete(job.job_id);
+        return next;
+      });
+    }
+  }, [refresh]);
+
+  const requestRepublish = useCallback(job => {
+    const targets = publishRetryTargets(job);
+    if (!targets.length) return actOnJob('republish', job);
+    setRetryConfirm({ job, targets });
+    return undefined;
+  }, [actOnJob]);
+
+  const confirmRepublish = useCallback(() => {
+    const pending = retryConfirm;
+    if (!pending) return;
+    setRetryConfirm(null);
+    void submitPublisherRetries(
+      pending.job,
+      pending.targets,
+      pending.targets.some(target => !target.allowed),
+    );
+  }, [retryConfirm, submitPublisherRetries]);
+
+  const handleTaskAction = useCallback((operation, job) => {
+    if (operation === 'republish') return requestRepublish(job);
+    return actOnJob(operation, job);
+  }, [actOnJob, requestRepublish]);
+
   const openDetails = useCallback(async job => {
     detailRequest.current?.abort();
     const controller = new AbortController();
@@ -359,7 +410,7 @@ export default function JobsPage() {
                 publishRoutesKnown={schedulerPublishRoutes !== null}
                 busy={busyJobs.has(job.job_id)}
                 selected={selected?.job_id === job.job_id}
-                onAction={actOnJob}
+                onAction={handleTaskAction}
                 onOpen={openDetails}
                 onOpenResult={setResultJob}
               />
@@ -379,6 +430,26 @@ export default function JobsPage() {
         onRefresh={() => selected && openDetails(selected)}
       />
       <TaskResultDrawer job={resultJob} onClose={() => setResultJob(null)} />
+
+      <Modal open={!!retryConfirm} onClose={()=>setRetryConfirm(null)} title="确认重试发布" footer={<>
+        <Button onClick={()=>setRetryConfirm(null)}>取消</Button>
+        <Button variant="primary" onClick={confirmRepublish}>确认重试</Button>
+      </>}>
+        {retryConfirm&&<>
+          <p>将为以下 {retryConfirm.targets.length} 个发布目标创建新的重试任务；原任务及截图保留。</p>
+          <ul>
+            {retryConfirm.targets.map(target=><li key={target.task_id}>
+              {target.platform} / {publisherText(target.account_name||target.task_id)}
+            </li>)}
+          </ul>
+          {retryConfirm.targets.some(target=>!target.allowed)
+            ?<>
+              <p className="publish-retry-warning" role="alert">发布域无法确认上次是否已提交：{retryConfirm.targets.filter(target=>!target.allowed).map(target=>target.reason).join('、')}</p>
+              <p>继续重试可能造成重复投稿或重复发布；请确认后再继续。</p>
+            </>
+            :<p>发布域判定上次尚未进入正式提交，可安全重试。</p>}
+        </>}
+      </Modal>
     </AtelierShell>
   );
 }

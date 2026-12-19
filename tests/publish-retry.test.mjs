@@ -15,7 +15,12 @@ test('retry requires explicit publisher eligibility, not an inferred failed stat
  assert.doesNotMatch(render({kind:'publish',retry:{allowed:true}}),/disabled/);
  assert.match(render({kind:'publish',retry:{allowed:true}},true),/disabled/);
 });
-test('blocked retry explains actual server reason and remains disabled',()=>{
- const html=render({kind:'publish',retry:{allowed:false,reason:'FINAL_SUBMIT_INTENT'}});
- assert.match(html,/disabled/);assert.match(html,/FINAL_SUBMIT_INTENT/);
+test('unverified terminal tasks keep the retry button available for a confirmation dialog',()=>{
+ const html=render({kind:'publish',status:'failed',retry:{allowed:false,reason:'SUBMISSION_STATE_UNVERIFIED'}});
+ assert.doesNotMatch(html,/disabled/);
+ assert.match(html,/SUBMISSION_STATE_UNVERIFIED/);
+});
+test('active or already-successful tasks do not offer retry',()=>{
+ assert.equal(render({kind:'publish',status:'succeeded',retry:{allowed:false,reason:'ALREADY_SUCCEEDED'}}),'');
+ assert.equal(render({kind:'publish',status:'running',retry:{allowed:false,reason:'TASK_ACTIVE'}}),'');
 });
