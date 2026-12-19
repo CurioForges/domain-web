@@ -11,6 +11,7 @@ import {SseChannel,eventTopics} from './sse-channel.mjs';
 import { listSettings, registerSettings, updateSettings } from './settings-store.mjs';
 import { PipelineRegistry } from './pipeline-registry.mjs';
 import { EnvironmentProgress } from './environment-progress.mjs';
+import { webContracts } from './handler-contracts.mjs';
 import { isPageRoute } from './src/route-manifest.mjs';
 const require = createRequire(import.meta.url);
 const { AtelierDomain } = require('atelier-sdk');
@@ -65,14 +66,14 @@ function inspectPipelineJob(jobId, stepName) {
   return request('pipelines.inspect', 'Ephemeral', {}, data);
 }
 const json = (res, code, data) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
-domain.handler('ping', msg => { if(msg.message_type==='ComponentProbe')domain.logger.info(`内核探针完成 message_id=${msg.message_id}`,{layer:'WEB',component:'SDK'});return { ok: true, domain: 'web', library: 'atelier-ui' }; }, '查询 Web 域状态；ComponentProbe 会记录真实内核消息探针日志。');
-domain.handler('event', msg => { /** 将域业务事件转发给已连接的浏览器 SSE 客户端，返回投递连接数。 */ return { delivered: events.publish('business',msg.data) }; });
+domain.handler('ping', msg => { if(msg.message_type==='ComponentProbe')domain.logger.info(`内核探针完成 message_id=${msg.message_id}`,{layer:'WEB',component:'SDK'});return { ok: true, domain: 'web', library: 'atelier-ui' }; }, webContracts.ping);
+domain.handler('event', msg => { /** 将域业务事件转发给已连接的浏览器 SSE 客户端，返回投递连接数。 */ return { delivered: events.publish('business',msg.data) }; }, webContracts.event);
 domain.handler('settings_register', async msg => {
   const pipelineSnapshot = await pipelineRegistry.view();
   return registerSettings(domain, msg, { resolveOptionsRef: ref => pipelineRegistry.optionsFor(ref, pipelineSnapshot.pipelines) });
-});
-domain.handler('pipeline_registry_update', msg => { /** 接收 Pipeline 域的 Durable 完整声明快照；源域是唯一真源，这里只做协议形状校验。 */ return pipelineRegistry.accept(msg); });
-domain.handler('env_progress', msg => { /** 接收引擎域的环境供给进度（needed/ready/total/stage）；只校验形状并转发给界面。 */ return environment.accept(msg); });
+}, webContracts.settings_register);
+domain.handler('pipeline_registry_update', msg => { /** 接收 Pipeline 域的 Durable 完整声明快照；源域是唯一真源，这里只做协议形状校验。 */ return pipelineRegistry.accept(msg); }, webContracts.pipeline_registry_update);
+domain.handler('env_progress', msg => { /** 接收引擎域的环境供给进度（needed/ready/total/stage）；只校验形状并转发给界面。 */ return environment.accept(msg); }, webContracts.env_progress);
 domain.handler('settings_update', async msg => {
   if (typeof msg.source_domain !== 'string' || !msg.source_domain.trim()) throw new Error('设置更新请求无效');
   const pipelineSnapshot = await pipelineRegistry.view();
@@ -80,7 +81,7 @@ domain.handler('settings_update', async msg => {
     resolveOptionsRef: ref => pipelineRegistry.optionsFor(ref, pipelineSnapshot.pipelines),
   });
   return { updated: true };
-});
+}, webContracts.settings_update);
 function normalizeDomainSnapshot(value) {
   if (!value || typeof value.stream_id !== 'string' || !value.stream_id
     || !Number.isFinite(value.revision) || !Array.isArray(value.domains)
@@ -378,10 +379,10 @@ const server = http.createServer(async (req, res) => {
       // publishers 是付费域：不在线/未装时**不问它**，返回空集合而不是 target_invalid。
       // 判定读内核 runtime 回执（domainAvailable），不额外轮询。
       const publishersUp=await domainAvailable('publishers');
-      const requests=[['jobs','scheduler.list',{}],['channels','daemons.channels',{}],['sources','daemons.sources',{}],['videos','daemons.videos',{}],['pool','daemons.pool',{}]];
+      const requests=[['jobs','scheduler.list',{}],['channels','daemons.channels',{}],['videos','daemons.videos',{}]];
       if(publishersUp)requests.push(['accounts','publishers.accounts',{}],['tasks','publishers.tasks',{limit:100}]);
       const results=await Promise.allSettled(requests.map(([,target,data])=>request(target,'Ephemeral',{},data)));
-      const result={errors:[]};results.forEach((entry,index)=>{const [key,target]=requests[index];if(entry.status==='fulfilled'){const data=entry.value.data;result[key]=key==='jobs'?data.jobs:key==='sources'?data.items:data;}else{result[key]=[];result.errors.push({target,error:entry.reason.message});}});
+      const result={errors:[]};results.forEach((entry,index)=>{const [key,target]=requests[index];if(entry.status==='fulfilled'){const data=entry.value.data;result[key]=key==='jobs'?data.jobs:data;}else{result[key]=[];result.errors.push({target,error:entry.reason.message});}});
       if(!publishersUp){result.accounts=[];result.tasks=[];}
       return json(res,200,result);
     }
@@ -395,12 +396,9 @@ const server = http.createServer(async (req, res) => {
         ['accounts',publishersUp?()=>request('publishers.accounts','Ephemeral'):async()=>[]],
         ['jobs',()=>request('scheduler.list','Ephemeral')],
         ['publish_tasks',publishersUp?()=>request('publishers.tasks','Ephemeral',{}, {kind:'publish',limit:500}):async()=>[]],
-        ['allocations',()=>request('daemons.schedule_pending','Ephemeral')],
         ['bindings',()=>domain.storageQuery({domain:'scheduler',category:'scheduler_channel_targets',limit:500})],
         ['terms',()=>domain.storageQuery({domain:'pipelines',category:'pipelines_glossary_terms',limit:2000})],
         ['term_handlers',()=>domain.queryHandlers({domain:'pipelines',include_inactive:false})],
-        ['profile',()=>domain.storageQuery({domain:'daemons',category:'daemons_profile',limit:20})],
-        ['settings',async()=>{const pipelineSnapshot=await pipelineRegistry.view();return listSettings(domain,{resolveOptionsRef:ref=>pipelineRegistry.optionsFor(ref,pipelineSnapshot.pipelines)});}],
       ];
       const settled=await Promise.allSettled(requests.map(([,load])=>load()));
       const result={errors:[]};
@@ -409,14 +407,9 @@ const server = http.createServer(async (req, res) => {
         if(entry.status==='rejected'){result[key]=[];result.errors.push({source:key,error:entry.reason?.message||String(entry.reason)});return;}
         const value=entry.value?.data??entry.value;
         if(key==='jobs')result[key]=value?.jobs||[];
-        else if(key==='publish_tasks'||key==='accounts'||key==='channels'||key==='videos'||key==='allocations'||key==='bindings'||key==='terms'||key==='profile'||key==='settings')result[key]=Array.isArray(value)?value:Array.isArray(value?.items)?value.items:[];
+        else if(key==='publish_tasks'||key==='accounts'||key==='channels'||key==='videos'||key==='bindings'||key==='terms')result[key]=Array.isArray(value)?value:Array.isArray(value?.items)?value.items:[];
         else result[key]=value;
       });
-      const profile=result.profile||[];
-      const outlookRow=profile.find(row=>(row.data?._record_kind||row._record_kind)==='outlook');
-      result.outlook=outlookRow?{...(outlookRow.data||outlookRow)}:null;
-      result.settings=(result.settings||[]).find(row=>row.domain==='daemons'&&row.id==='runtime')?.values||null;
-      delete result.profile;
       return json(res,200,result);
     }
     if(req.method==='GET' && url.pathname==='/api/component-batch-four'){

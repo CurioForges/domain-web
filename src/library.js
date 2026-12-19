@@ -30,7 +30,6 @@ export {PublishUploadProgress} from './composites/PublishUploadProgress.jsx';
 export {PublishTaskEvidence} from './composites/PublishTaskEvidence.jsx';
 export {ChannelPublishBindingMatrix} from './composites/ChannelPublishBindingMatrix.jsx';
 export {PublishActivityCalendar} from './composites/PublishActivityCalendar.jsx';
-export {SchedulingTimeline} from './composites/SchedulingTimeline.jsx';
 export {TermReviewPanel} from './composites/TermReviewPanel.jsx';
 export {MediaAssetLibrary,MediaAssetDetail} from './composites/MediaAssetLibrary.jsx';
 

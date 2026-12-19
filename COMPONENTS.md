@@ -167,7 +167,7 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 |---|---|
 | TaskResultPanel | 展示 video pipeline `pipeline_summary.outputs` 的视频、原版/译制版字幕、多比例封面及文案；通过 `/api/component-job-result` 读取摘要，以任务 ID + 固定字段白名单从该任务 `data/jobs/<job_id>` 内访问产物，支持媒体 Range。 |
 | SyncedMediaPlayer | video.src 与 audioTracks[{id,label,src}]、VTT subtitles；视频主时钟，音轨随播放/暂停/跳转/速度同步。 |
-| CollectionSourceCard | source=daemons.channels 或 digest sources 原行；kind 标明形状；onToggle/onCollect 回调。 |
+| CollectionSourceCard | source=daemons.channels 原行；onToggle/onCollect 回调。 |
 | CollectedItemCard | item=daemons.videos/pool 原行；kind=video/news；onCreateTask/onOpenTask/onPin 回调，不虚构已关联任务。 |
 | PublishAccountCard | account=publishers.accounts，status.logged_in 三态；onCheck/onLogin/onSession；不渲染 creds。 |
 | LoginSessionPanel | task=publishers.tasks 的 login/session；accounts=publishers.accounts；onLogin(account) 调用 `publishers.login` 启动域内浏览器，用户手动登录，面板显示域上报状态，不读取截图或远程操控浏览器。 |
@@ -183,7 +183,6 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 |---|---|
 | ChannelPublishBindingMatrix | daemons.channels × publishers.accounts + `domain.storage.query({domain:'scheduler',category:'scheduler_channel_targets'})`；保存调用 `scheduler.channel_targets_edit`，保留逐账号 visibility/declaration，新增边用域规则默认值。 |
 | PublishActivityCalendar | 与 Studio 原 `PublishActivity` 保持相同语义：以 `daemons.videos.published_at` 统计绑定频道源视频上传活跃度，不代表 Atelier 对外发布；绑定边将账号映射到频道。 |
-| SchedulingTimeline | 只读 `daemons_profile` 中 `_record_kind=outlook` 的物化瞭望与 `daemons.schedule_pending`；显式点击刷新才调用会重算并持久化的 `daemons.schedule_outlook`。 |
 | TermReviewPanel | 读取 Web 域通过原生 SDK 跨域读取的 `pipelines_glossary_terms`，展示 `term/translation/domains/aliases/status/source/context/gloss/origin`；支持关键词、领域、状态筛选，以及候选确认、退回、编辑、删除、清理。实际可用操作由 `pipelines.video_term_add/edit/remove/clear` 注册状态决定。 |
 
 入口 `/#batch-three`。四个组件按当前各域真实字段构建；缺少账号、绑定、分配或术语时展示实际空态。正式页面 `/terms` 复用 `TermReviewPanel`；新增与编辑表单通过统一表单、弹窗组件完成，写操作使用上述四个处理器。
