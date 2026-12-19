@@ -12,7 +12,7 @@ const durationText = value => {
 };
 
 /** The caller supplies source probing via the existing owner-domain transport. */
-export function TaskCreatePanel({ pipelines = [], pipelineRegistry, accounts = [], onSubmit, onCreated, onProbeSource, initialVideoUrl = '', showPublishTargets = true, disabled = false }) {
+export function TaskCreatePanel({ pipelines = [], pipelineRegistry, accounts = [], onSubmit, onCreated, onProbeSource, initialVideoUrl = '', initialChannelId, showPublishTargets = true, disabled = false }) {
   const [pipeline, setPipeline] = useState('');
   const [params, setParams] = useState(null);
   const [raw, setRaw] = useState(null);
@@ -76,6 +76,7 @@ export function TaskCreatePanel({ pipelines = [], pipelineRegistry, accounts = [
       if (invalid) throw new Error(invalid);
       if (!sourceReady || video_url.trim() !== source) throw new Error('请等待视频源验证通过后再创建任务');
       if (targetField) pipeline_params.publish_to_platform = Boolean(pipeline_params.publish_targets?.length);
+      if (initialChannelId && source === initialVideoUrl) pipeline_params.channel_id = initialChannelId;
       const job = await onSubmit({ video_url: probe.metadata.source, ...taskSourceMetadata(probe.metadata), target_lang, priority, task_type: definition.id, pipeline_params });
       setCreated(job); onCreated?.(job);
     } catch (reason) { setError(reason.message); }

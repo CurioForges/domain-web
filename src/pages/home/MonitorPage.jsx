@@ -1103,6 +1103,7 @@ export default function MonitorPage() {
             onSubmit={submitVideoTask}
             onCreated={recordCreatedVideoTask}
             initialVideoUrl={safeVideoUrl(videoField(videoTaskDialog?.video, 'url'))}
+            initialChannelId={videoField(videoTaskDialog?.video, 'channel_id')}
           />
         </div>}
       </Modal>
