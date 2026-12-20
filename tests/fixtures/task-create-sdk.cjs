@@ -71,6 +71,31 @@ exports.AtelierDomain = class {
   async send(target, type, params, data) {
     let result;
     switch (target) {
+      case 'scheduler.ping':
+        result = { ready: true };
+        break;
+      case 'scheduler.stats':
+        result = {
+          total: 4, concurrency: 1, success_rate: 1,
+          by_status: { succeeded: 4, failed: 0, cancelled: 0, running: 0, queued: 0, idle: 0 },
+          running_jobs: [],
+        };
+        break;
+      case 'scheduler.trends':
+        result = { buckets: [] };
+        break;
+      case 'scheduler.breakdown':
+        result = data?.group_by === 'channel_id'
+          ? { group_by: 'channel_id', groups: [
+            { value: channel.channel_id, total: 2, by_status: { succeeded: 2, failed: 0 }, success_rate: 1, successful_video_duration_sec: 120 },
+            { value: 'UC-unlisted', total: 1, by_status: { succeeded: 1, failed: 0 }, success_rate: 1, successful_video_duration_sec: 30 },
+            { value: '', total: 1, by_status: { succeeded: 1, failed: 0 }, success_rate: 1, successful_video_duration_sec: 15 },
+          ] }
+          : { group_by: 'task_type', groups: [{ value: 'video_translate', total: 4, by_status: { succeeded: 4, failed: 0 }, success_rate: 1, successful_video_duration_sec: 165 }] };
+        break;
+      case 'scheduler.publish_stats':
+        result = { jobs: {}, targets: {}, jobs_without_resolved_targets: 0 };
+        break;
       case 'daemons.channels':
         result = [channel];
         break;

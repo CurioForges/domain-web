@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { Button, Icon, Panel, Select } from '../ui';
 import { invokeHandler } from '../api/handler-call.mjs';
 import { getRuntimeAvailability, subscribeRuntimeAvailability, isDomainAvailable } from '../runtime-domains.mjs';
+import { breakdownLabel, buildChannelNameMap } from '../channel-directory.mjs';
 import '../styles/scheduler-statistics.css';
 
 const STATUS_LABELS = {
@@ -198,7 +199,7 @@ function TrendChart({ buckets = [] }) {
   );
 }
 
-function BreakdownRows({ groups = [], groupBy }) {
+function BreakdownRows({ groups = [], groupBy, channelNames }) {
   const sortedGroups = useMemo(() => [...groups].sort((left, right) => right.total - left.total), [groups]);
   const visibleGroups = sortedGroups.slice(0, 8);
   const groupLabel = groupBy === 'channel_id' ? '频道' : groupBy === 'target_lang' ? '目标语言' : '任务类型';
@@ -208,17 +209,23 @@ function BreakdownRows({ groups = [], groupBy }) {
       <div className="scheduler-stat-breakdown-head" aria-hidden="true">
         <span>{groupLabel}</span><span>任务数</span><span>成功率</span><span>成功视频时长</span>
       </div>
-      {visibleGroups.map(group => (
-        <div className="scheduler-stat-breakdown-row" key={group.value || '__empty__'}>
-          <div className="scheduler-stat-breakdown-name" title={group.value || '未分类'}>
-            <strong>{group.value || '未分类'}</strong>
-            <small>{Number(group.by_status?.succeeded || 0).toLocaleString('zh-CN')} 完成 · {Number(group.by_status?.failed || 0).toLocaleString('zh-CN')} 失败</small>
+      {visibleGroups.map(group => {
+        const label = breakdownLabel(groupBy, group.value, channelNames);
+        const title = groupBy === 'channel_id' && group.value && label !== group.value
+          ? `${label} · ${group.value}`
+          : label;
+        return (
+          <div className="scheduler-stat-breakdown-row" key={group.value || '__empty__'}>
+            <div className="scheduler-stat-breakdown-name" title={title}>
+              <strong>{label}</strong>
+              <small>{Number(group.by_status?.succeeded || 0).toLocaleString('zh-CN')} 完成 · {Number(group.by_status?.failed || 0).toLocaleString('zh-CN')} 失败</small>
+            </div>
+            <b>{Number(group.total || 0).toLocaleString('zh-CN')}</b>
+            <span>{formatPercent(group.success_rate)}</span>
+            <span>{formatDuration(group.successful_video_duration_sec)}</span>
           </div>
-          <b>{Number(group.total || 0).toLocaleString('zh-CN')}</b>
-          <span>{formatPercent(group.success_rate)}</span>
-          <span>{formatDuration(group.successful_video_duration_sec)}</span>
-        </div>
-      ))}
+        );
+      })}
       {sortedGroups.length > visibleGroups.length && <p className="scheduler-stat-footnote">显示任务数最多的 8 组，共 {sortedGroups.length} 组。</p>}
     </div>
   );
@@ -278,14 +285,29 @@ export function SchedulerStatisticsCard() {
   const [refreshing, setRefreshing] = useState(false);
   const [breakdownLoading, setBreakdownLoading] = useState(false);
   const [groupBy, setGroupBy] = useState('task_type');
+  const [channelNames, setChannelNames] = useState(() => new Map());
   const [lastUpdated, setLastUpdated] = useState(null);
   const [runningJobDisplays, setRunningJobDisplays] = useState({});
   const mounted = useRef(false);
   const fullSequence = useRef(0);
   const breakdownSequence = useRef(0);
+  const channelSequence = useRef(0);
   const groupByRef = useRef(groupBy);
   const loadedData = useRef(EMPTY_DATA);
   groupByRef.current = groupBy;
+
+  const loadChannelNames = useCallback(async () => {
+    const sequence = ++channelSequence.current;
+    try {
+      const channels = await invokeHandler('daemons.channels', {}, 'Ephemeral', 20);
+      if (mounted.current && sequence === channelSequence.current) {
+        setChannelNames(buildChannelNameMap(channels));
+      }
+    } catch {
+      // The channel name is a display label only. Keep the channel_id fallback
+      // when the daemons domain is not available or the lookup fails.
+    }
+  }, []);
 
   const loadBreakdown = useCallback(async nextGroupBy => {
     const sequence = ++breakdownSequence.current;
@@ -301,6 +323,7 @@ export function SchedulerStatisticsCard() {
       }
       setStartupWaiting(false);
       setReadinessError('');
+      if (nextGroupBy === 'channel_id') void loadChannelNames();
       const result = await invokeHandler('scheduler.breakdown', { group_by: nextGroupBy }, 'Ephemeral', 45);
       if (mounted.current && sequence === breakdownSequence.current) {
         setData(current => {
@@ -324,7 +347,7 @@ export function SchedulerStatisticsCard() {
     } finally {
       if (mounted.current && sequence === breakdownSequence.current) setBreakdownLoading(false);
     }
-  }, []);
+  }, [loadChannelNames]);
 
   const refreshAll = useCallback(async (requestedGroupBy = groupByRef.current) => {
     const sequence = ++fullSequence.current;
@@ -362,6 +385,7 @@ export function SchedulerStatisticsCard() {
       setRefreshing(false);
       return;
     }
+    if (requestedGroupBy === 'channel_id') void loadChannelNames();
     const requests = [
       ['overview', () => invokeHandler('scheduler.stats', {}, 'Ephemeral', 45)],
       ['trends', () => invokeHandler('scheduler.trends', { bucket: 'day', timezone: 'Asia/Shanghai' }, 'Ephemeral', 45)],
@@ -404,7 +428,7 @@ export function SchedulerStatisticsCard() {
     setLoading({ overview: false, trends: false, breakdown: false, publishing: false });
     setRefreshing(false);
     setLastUpdated(Date.now());
-  }, []);
+  }, [loadChannelNames]);
 
   useEffect(() => {
     mounted.current = true;
@@ -472,7 +496,7 @@ export function SchedulerStatisticsCard() {
               loadBreakdown(next);
             }} />
           </div>
-          <BreakdownRows groups={data.breakdown?.groups || []} groupBy={groupBy} />
+          <BreakdownRows groups={data.breakdown?.groups || []} groupBy={groupBy} channelNames={channelNames} />
         </Section>
 
         {publishersAvailable && <Section title="发布情况" loading={loading.publishing} error={errors.publishing} stale={!!data.publishing} className="scheduler-stat-publish-section">
