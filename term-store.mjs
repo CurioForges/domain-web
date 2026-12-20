@@ -3,12 +3,14 @@ const GLOSSARY = {
   category: 'pipelines_glossary_terms',
 };
 const GLOSSARY_PAGE_LIMIT = 2000;
+const GLOSSARY_ORDER = { column: 'created_at', direction: 'desc' };
 
 /**
  * Read every glossary term through StorageQuery cursor pagination.
  *
  * The legacy non-paged query stops after its first 2000 rows in created_at
  * order, so terms discovered by newer tasks fall off the end of the page.
+ * Keep the cursor in newest-first order so newly discovered terms show first.
  */
 export async function loadGlossaryTerms(storageQuery, { limit = GLOSSARY_PAGE_LIMIT } = {}) {
   const items = [];
@@ -20,6 +22,7 @@ export async function loadGlossaryTerms(storageQuery, { limit = GLOSSARY_PAGE_LI
       ...GLOSSARY,
       limit,
       page: true,
+      order_by: GLOSSARY_ORDER,
       ...(cursor === undefined ? {} : { cursor }),
     });
     const page = response?.data ?? response;
