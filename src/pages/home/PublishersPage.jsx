@@ -23,6 +23,7 @@ import { PublishTaskCard } from '../../composites/PublishTaskCard';
 import { invokePublisherHandler } from '../../api/publishers.mjs';
 import { publisherLoginState, publisherText } from '../../publishers-view.mjs';
 import { getRuntimeAvailability, subscribeRuntimeAvailability, isDomainAvailable } from '../../runtime-domains.mjs';
+import { retryPublishPayload } from '../../publish-retry.mjs';
 import '../../styles/publishers.css';
 import {publishAccountAnchor} from '../../publisher-links.mjs';
 
@@ -117,6 +118,7 @@ export default function PublishersPage(){
   const [busyTask,setBusyTask]=useState('');
   const retryInFlight=useRef(false);
   const [retryError,setRetryError]=useState('');
+  const [retryConfirm,setRetryConfirm]=useState(null);
   const [platforms,setPlatforms]=useState([]);
   const [platformsLoading,setPlatformsLoading]=useState(false);
   const [platformsError,setPlatformsError]=useState('');
@@ -397,13 +399,13 @@ export default function PublishersPage(){
     }
   },[cancelTarget,refreshTasks]);
 
-  const retryPublish=useCallback(async task=>{
-    if(retryInFlight.current||task.retry?.allowed!==true)return;
+  const executeRetryPublish=useCallback(async (task,confirmUnverified)=>{
+    if(retryInFlight.current)return;
     retryInFlight.current=true;
     setBusyTask(task.task_id);
     setRetryError('');
     try{
-      const next=await invokePublisherHandler('publish_retry',{task_id:task.task_id},'Durable');
+      const next=await invokePublisherHandler('publish_retry',retryPublishPayload(task.task_id,confirmUnverified),'Durable');
       if(!next?.task_id||next.kind!=='publish')throw new Error('重试接口未返回有效发布任务。');
       setTasks(current=>[next,...current.filter(item=>item.task_id!==next.task_id)]);
       setSelectedTask(next);
@@ -412,6 +414,19 @@ export default function PublishersPage(){
     }catch(error){setRetryError(messageOf(error));}
     finally{retryInFlight.current=false;setBusyTask('');}
   },[refreshTasks]);
+
+  const retryPublish=useCallback(task=>{
+    if(retryInFlight.current)return;
+    setRetryError('');
+    setRetryConfirm(task);
+  },[]);
+
+  const confirmRetryPublish=useCallback(()=>{
+    const task=retryConfirm;
+    if(!task||retryInFlight.current)return;
+    setRetryConfirm(null);
+    void executeRetryPublish(task,task.retry?.allowed!==true);
+  },[retryConfirm,executeRetryPublish]);
 
   const accountCounts=useMemo(()=>({
     total:accounts.length,
@@ -551,6 +566,21 @@ export default function PublishersPage(){
     </>}>
       <p>将向发布域发送取消请求。若平台已经提交，任务最终状态仍可能是已完成。</p>
       {cancelTarget&&<p className="publish-cancel-task">{publisherText(cancelTarget.title||cancelTarget.task_id)}</p>}
+    </Modal>
+
+    <Modal open={!!retryConfirm} onClose={()=>{if(!retryInFlight.current)setRetryConfirm(null);}} title="确认重试发布" footer={<>
+      <Button disabled={!!busyTask} onClick={()=>setRetryConfirm(null)}>取消</Button>
+      <Button variant="primary" disabled={!!busyTask} onClick={confirmRetryPublish}>确认重试</Button>
+    </>}>
+      {retryConfirm&&<>
+        <p>将为「{publisherText(retryConfirm.title||retryConfirm.task_id)}」创建一个新的重试任务，原任务及截图保留。</p>
+        {retryConfirm.retry?.allowed===true
+          ?<p>发布域判定上次尚未进入正式提交，可安全重试。</p>
+          :<>
+            <p className="publish-retry-warning" role="alert">发布域无法确认上次是否已提交：{retryConfirm.retry?.reason||'SUBMISSION_STATE_UNVERIFIED'}</p>
+            <p>继续重试可能造成重复投稿或重复发布；请确认后再继续。</p>
+          </>}
+      </>}
     </Modal>
       </>}
     </div>
