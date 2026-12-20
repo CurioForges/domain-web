@@ -18,7 +18,14 @@ test('glossary query walks cursor pages past the legacy 2000-row cap',async()=>{
   assert.equal(terms[1999].record_id,'a1999');
   assert.equal(terms[2000].record_id,'b0');
   assert.equal(calls.length,2);
-  assert.deepEqual(calls[0],{domain:'pipelines',category:'pipelines_glossary_terms',limit:2000,page:true});
+  assert.deepEqual(calls[0],{
+    domain:'pipelines',
+    category:'pipelines_glossary_terms',
+    limit:2000,
+    page:true,
+    order_by:{column:'created_at',direction:'desc'},
+  });
+  assert.deepEqual(calls[1].order_by,calls[0].order_by);
   assert.equal(calls[1].cursor,'cursor-2');
   assert.equal(calls[1].page,true);
 });
