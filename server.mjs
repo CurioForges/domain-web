@@ -345,14 +345,22 @@ const server = http.createServer(async (req, res) => {
       const media={covers:[],files:[],translatedSubtitles:[],originalSubtitles:[]};
       const available={};
       for(const field of artifactFields){
-        if(typeof output[field]!=='string'||!output[field])continue;
+        const raw=output[field],objectRef=raw&&typeof raw==='object'&&typeof raw.owner==='string'&&typeof raw.virtual_path==='string'?raw:null;
+        if((typeof raw!=='string'||!raw)&&!objectRef)continue;
         try{await artifactFile(jobId,field);available[field]=true;}catch{available[field]=false;continue;}
         const src=`/api/job-artifact?job_id=${encodeURIComponent(jobId)}&field=${encodeURIComponent(field)}`;
-        const item={field,label:artifactLabels[field],name:path.basename(output[field]),src};
+        const name=typeof raw==='string'?path.basename(raw):path.basename(objectRef.name||objectRef.virtual_path);
+        const item={field,label:artifactLabels[field],name,src};
         if(field==='final_video')media.translatedVideo={src,poster:null,label:item.label};
         else if(field==='orig_video')media.originalVideo={src,poster:null,label:item.label};
         else if(field.startsWith('cover_')||field==='orig_cover')media.covers.push({...item,ratio:coverRatios[field]||item.label});
-        else {media.files.push(item);const track={src:`${src}&format=vtt`,label:item.label,lang:field.includes('target')?String(output.target_lang||''):String(output.source_lang||'')};(field.startsWith('orig_')?media.originalSubtitles:media.translatedSubtitles).push(track);}
+        else{
+          media.files.push(item);
+          if(field.endsWith('_subtitle')){
+            const track={src:`${src}&format=vtt`,label:item.label,lang:field.includes('target')?String(output.target_lang||''):String(output.source_lang||'')};
+            (field.startsWith('orig_')?media.originalSubtitles:media.translatedSubtitles).push(track);
+          }
+        }
       }
       const translatedCover=media.covers.find(item=>item.field==='cover_image')||media.covers.find(item=>item.field.startsWith('cover_'));
       const originalCover=media.covers.find(item=>item.field==='orig_cover');
