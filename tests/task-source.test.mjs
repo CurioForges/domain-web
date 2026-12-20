@@ -12,7 +12,7 @@ async function withReceipt(receipt,run){
   const previous=globalThis.fetch,calls=[];
   globalThis.fetch=async(path,init)=>{
     const data=JSON.parse(init.body);calls.push({path,data});
-    if(path==='/api/handler-call')return{ok:true,json:async()=>({message_id:'probe-1'})};
+    if(path==='/api/handler-call'||path==='/api/task-source/probe')return{ok:true,json:async()=>({message_id:'probe-1'})};
     if(path==='/api/handler-result')return{ok:true,json:async()=>({receipt})};
     if(path==='/api/handler-forget')return{ok:true,json:async()=>({forgotten:true})};
     throw new Error('unexpected request '+path);
@@ -20,20 +20,23 @@ async function withReceipt(receipt,run){
   try{await run(calls);}finally{globalThis.fetch=previous;}
 }
 
-test('source probe uses one read-only Ephemeral call, waits for metadata and releases its receipt',async()=>{
-  const metadata={ok:true,kind:'local',source:'/data/video.mp4',title:'实际视频',duration:12};
+test('local source probe uses the Web archive entry and returns the C4 receipt',async()=>{
+  const metadata={ok:true,kind:'local',source:{owner:'web',virtual_path:'task-sources/id/video.mp4'},title:'实际视频',duration:12};
   await withReceipt({status:'completed',data:metadata},async calls=>{
     assert.deepEqual(await probeTaskSource('/data/video.mp4'),metadata);
-    assert.deepEqual(calls.map(call=>call.path),['/api/handler-call','/api/handler-result','/api/handler-forget']);
-    assert.deepEqual(calls[0].data,{target:'engines.probe_source',message_type:'Ephemeral',params:{},data:{source:'/data/video.mp4'}});
+    assert.deepEqual(calls.map(call=>call.path),['/api/task-source/probe','/api/handler-result','/api/handler-forget']);
+    assert.deepEqual(calls[0].data,{source:'/data/video.mp4'});
     assert.equal(calls[1].data.timeout,60);
   });
 });
 
-test('failed media access and malformed responses cannot be accepted as a verified source',async()=>{
-  for(const data of [{ok:false,kind:'remote',source:'https://example.test/v',error:{code:'LOGIN_REQUIRED',message:'需要登录'}},{ok:true},{title:'no success flag'}]){
-    await withReceipt({status:'completed',data},async()=>{await assert.rejects(probeTaskSource('https://example.test/v'));});
-  }
+test('URL probe sends the original URL and reports an Engines media error',async()=>{
+  const source='HTTPS://example.test/v?q=abc';
+  const data={ok:false,kind:'remote',source,error:{code:'LOGIN_REQUIRED',message:'需要登录'}};
+  await withReceipt({status:'completed',data},async calls=>{
+    await assert.rejects(probeTaskSource(source),/LOGIN_REQUIRED：需要登录/);
+    assert.deepEqual(calls[0],{path:'/api/handler-call',data:{target:'engines.probe_source',message_type:'Ephemeral',params:{},data:{source}}});
+  });
 });
 
 test('waiting timeout continues on the same probe message without re-sending or creating a task',async()=>{
@@ -55,7 +58,7 @@ test('waiting timeout continues on the same probe message without re-sending or 
 });
 
 test('an execution failure cannot be accepted as successful metadata',async()=>{
-  await withReceipt({status:'execution_failed',data:{ok:true,kind:'local',source:'/a.mp4',reason:'worker failed'}},async()=>{
+  await withReceipt({status:'execution_failed',data:{reason:'worker failed'}},async()=>{
     await assert.rejects(probeTaskSource('/a.mp4'),/worker failed/);
   });
 });

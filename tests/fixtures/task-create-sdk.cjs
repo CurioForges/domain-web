@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const { registerHooks } = require('node:module');
 const { pathToFileURL } = require('node:url');
 
@@ -44,6 +45,20 @@ exports.AtelierDomain = class {
   queryRuntime() { return { domains }; }
   queryHandlers() { return { routes: [], handlers: [] }; }
   storageQuery() { return []; }
+
+  enableFileInterception() {
+    const writeFile = fs.promises.writeFile;
+    fs.promises.writeFile = async (name, input, ...args) => {
+      if (!name.startsWith('vfs://')) return writeFile(name, input, ...args);
+      const chunks = [];
+      for await (const chunk of input) chunks.push(chunk);
+      const virtual_path = name.slice('vfs://'.length);
+      assert.match(virtual_path, /^task-sources\/[\da-f-]+\/sample-result\.mp4$/);
+      assert.deepEqual(Buffer.concat(chunks), await fs.promises.readFile('public/sample-result.mp4'));
+      this.archivedSource = { owner: 'web', virtual_path };
+      return this.archivedSource;
+    };
+  }
 
   subscribeObserver() {
     this.reportDomains();
@@ -107,7 +122,16 @@ exports.AtelierDomain = class {
         result = videos;
         break;
       case 'engines.probe_source':
-        result = { ok: true, kind: 'remote', source: data.source + '?canonical=1' };
+        assert.equal(type, 'Ephemeral');
+        assert.deepEqual(params, {});
+        if (typeof data.source === 'string') {
+          assert.match(data.source, /^https:\/\/fixture\.invalid\//);
+          result = { ok: true, kind: 'remote', source: data.source + '?canonical=1' };
+        } else {
+          assert.ok(this.archivedSource);
+          assert.deepEqual(data, { source: this.archivedSource });
+          result = { ok: true, kind: 'local', source: data.source, title: 'sample-result.mp4', duration: 12 };
+        }
         break;
       case 'scheduler.submit':
         // Echo the data actually handed to the transport. There is no scheduler behind the fixture.

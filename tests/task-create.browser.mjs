@@ -38,7 +38,7 @@ async function startFixture(t) {
 }
 
 // Run after npm run build, with Chromium from playwright-core install or ATELIER_TEST_CHROMIUM.
-test('public task creation carries a channel only for the selected discovered source', { timeout: 35000 }, async t => {
+test('public task creation probes local files through C4 and preserves URL and channel handling', { timeout: 35000 }, async t => {
   const base = await startFixture(t);
   const browser = await chromium.launch({ executablePath: process.env.ATELIER_TEST_CHROMIUM });
   t.after(() => browser.close());
@@ -51,9 +51,10 @@ test('public task creation carries a channel only for the selected discovered so
     { name: 'wrapped discovered video', title: 'Wrapped video', url: 'https://fixture.invalid/wrapped', channelId: 'wrapped-owner' },
     { name: 'replaced source', title: 'Discovered video', url: 'https://fixture.invalid/replacement', edit: true },
     { name: 'manual URL', url: 'https://fixture.invalid/manual', edit: true },
+    { name: 'server-local file', url: 'public/sample-result.mp4', edit: true, local: true },
   ];
 
-  for (const { name, title, url, channelId, edit } of cases) {
+  for (const { name, title, url, channelId, edit, local } of cases) {
     await t.test(name, async () => {
       const entry = await page.goto(base + (title ? '/monitor' : '/jobs'));
       assert.equal(entry.status(), 200);
@@ -78,7 +79,8 @@ test('public task creation carries a channel only for the selected discovered so
 
       assert.equal(response.status(), 200, await response.text());
       const data = {
-        video_url: url + '?canonical=1',
+        video_url: local ? url : url + '?canonical=1',
+        ...(local ? { title: 'sample-result.mp4', source_duration_sec: 12 } : {}),
         target_lang: 'zh',
         priority: 5,
         task_type: 'video_translate',

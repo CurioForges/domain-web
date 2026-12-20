@@ -199,7 +199,7 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 Web 域通过 `/api/component-batch-four` 用官方 SDK 调用 `media.kinds` / `media.list`；两个处理器均为只读。media 域当前的资产文件位置是库内相对路径，Web 尚无文件访问/上传协议，所以组件明确不做预览和写入。
 
 
-任务视频源验证：`TaskCreatePanel` 的 `onProbeSource(source, {pipeline})` 回调返回真实媒体元数据或抛出失败；正式页面复用 `src/api/task-source.mjs` 调用 `engines.probe_source`（Ephemeral，等待60秒）。输入停止650ms后触发；改源/切换管线/关闭组件使旧响应失效。只有当前来源验证成功才能提交。URL语法检查只作输入提示，不能替代后端媒体可用性验证；本地路径也通过引擎消息验证，不由Web直接读文件。
+任务视频源验证：`TaskCreatePanel` 的 `onProbeSource(source, {pipeline})` 回调返回媒体元数据或抛出失败。正式页面复用 `src/api/task-source.mjs` 调用 `engines.probe_source`（Ephemeral，每次等待60秒）。HTTP(S) 链接沿用处理器调用入口；服务器本地素材经 `POST /api/task-source/probe` 使用 Web SDK 归档后，以 C4 引用提交给 Engines。回执的 `source` 对本地素材为 C4 引用，对远端为 URL。Scheduler 的 `video_url` 继续接收本地输入文本或远端探测返回的 URL。输入停止650ms后触发；改源、切换管线、关闭组件使旧响应失效。当前来源验证成功后可提交。URL语法检查用于输入提示，媒体可用性由 Engines 验证。
 
 来源展示元数据：新建任务将验证结果的 title、thumbnail、duration 分别传给 scheduler.submit 顶层 title、thumbnail、source_duration_sec，并随任务持久返回。TaskCard 优先使用任务自己的标题和源封面，时长优先使用来源时长；source_duration_sec 不替代成片 video_duration_sec。原链接保留在“源视频”入口。
 

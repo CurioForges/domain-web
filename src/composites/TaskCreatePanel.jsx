@@ -77,7 +77,8 @@ export function TaskCreatePanel({ pipelines = [], pipelineRegistry, accounts = [
       if (!sourceReady || video_url.trim() !== source) throw new Error('请等待视频源验证通过后再创建任务');
       if (targetField) pipeline_params.publish_to_platform = Boolean(pipeline_params.publish_targets?.length);
       if (initialChannelId && source === initialVideoUrl) pipeline_params.channel_id = initialChannelId;
-      const job = await onSubmit({ video_url: probe.metadata.source, ...taskSourceMetadata(probe.metadata), target_lang, priority, task_type: definition.id, pipeline_params });
+      // Scheduler still uses the original local source text as its job key.
+      const job = await onSubmit({ video_url: typeof probe.metadata.source === 'string' ? probe.metadata.source : source, ...taskSourceMetadata(probe.metadata), target_lang, priority, task_type: definition.id, pipeline_params });
       setCreated(job); onCreated?.(job);
     } catch (reason) { setError(reason.message); }
     finally { lock.current = false; setBusy(false); }

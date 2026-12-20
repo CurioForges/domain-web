@@ -1,6 +1,7 @@
 import http from 'node:http';
-import { createReadStream } from 'node:fs';
+import fs, { createReadStream } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -166,7 +167,7 @@ domain.onObservation(event => {
 });
 // Only the explicit developer probe needs receipt SSE. All RPC result data remains private to HTTP.
 domain.onReceipt(frame => {if(frame.message_type==='ComponentProbe')events.publish('receipt',frame);});
-domain.runAsync({onStart:async()=>{await pipelineRegistry.start();await listen();await domain.subscribeObserver();await domain.subscribeLogs();await domain.subscribeTelemetry();await domain.subscribeNotify();},onClose:cleanup}).catch(error=>{process.stderr.write(String(error));process.exitCode=1;cleanup();});
+domain.runAsync({onStart:async()=>{domain.enableFileInterception();await pipelineRegistry.start();await listen();await domain.subscribeObserver();await domain.subscribeLogs();await domain.subscribeTelemetry();await domain.subscribeNotify();},onClose:cleanup}).catch(error=>{process.stderr.write(String(error));process.exitCode=1;cleanup();});
 async function body(req,maxBytes=16384) { let text = ''; for await (const chunk of req) { text += chunk; if (Buffer.byteLength(text) > maxBytes) throw new Error(`请求超过 ${maxBytes/1024} KB`); } return JSON.parse(text || '{}'); }
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.wav': 'audio/wav', '.mp4':'video/mp4', '.vtt':'text/vtt', '.srt':'application/x-subrip', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.png':'image/png' };
 const artifactLabels = {final_video:'译制版视频',orig_video:'原版视频',target_subtitle:'译制版字幕',source_subtitle:'译制版原文字幕',orig_target_subtitle:'原版译文字幕',orig_source_subtitle:'原版原文字幕',cover_image:'16:9 封面',cover_image_4_3:'4:3 封面',cover_image_1_1:'1:1 封面',cover_image_3_4:'3:4 封面',orig_cover:'原版封面'};
@@ -259,6 +260,13 @@ const server = http.createServer(async (req, res) => {
       // 通知拥有该设置区的域失效本地缓存；对方未实现时内核直接 TargetInvalid，忽略即可。
       domain.send(`${input.domain}.settings_changed`,'Ephemeral',{},{}).catch(()=>{});
       return json(res,200,{section});
+    }
+    if(req.method==='POST' && url.pathname==='/api/task-source/probe'){
+      const { source } = await body(req);
+      const virtualPath = `task-sources/${randomUUID()}/${path.basename(source)}`;
+      const { owner, virtual_path } = await fs.promises.writeFile(`vfs://${virtualPath}`, createReadStream(source));
+      const message_id = await domain.send('engines.probe_source', 'Ephemeral', {}, { source: { owner, virtual_path } });
+      return json(res, 200, { message_id });
     }
     if(req.method==='POST' && url.pathname==='/api/handler-call'){
       const input=await body(req,16*1024*1024);

@@ -1,4 +1,4 @@
-async function post(path, data) {
+export async function post(path, data) {
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -12,11 +12,15 @@ async function post(path, data) {
 /** Invoke a formal page's owner-domain handler and wait for its matching receipt. */
 export async function invokeHandler(target, data, messageType, timeoutSeconds = 30, { waitAcrossTimeouts = false } = {}) {
   const sent = await post('/api/handler-call', { target, message_type: messageType, params: {}, data });
+  return waitForHandlerResult(sent.message_id, timeoutSeconds, { waitAcrossTimeouts });
+}
+
+export async function waitForHandlerResult(messageId, timeoutSeconds, { waitAcrossTimeouts = false } = {}) {
   try {
     while (true) {
       let result;
       try {
-        result = await post('/api/handler-result', { message_id: sent.message_id, timeout: timeoutSeconds });
+        result = await post('/api/handler-result', { message_id: messageId, timeout: timeoutSeconds });
       } catch (error) {
         if (waitAcrossTimeouts && error.status === 'timeout') continue;
         throw error;
@@ -28,6 +32,6 @@ export async function invokeHandler(target, data, messageType, timeoutSeconds = 
       return receipt.data;
     }
   } finally {
-    await post('/api/handler-forget', { message_id: sent.message_id }).catch(() => {});
+    await post('/api/handler-forget', { message_id: messageId }).catch(() => {});
   }
 }
