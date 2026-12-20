@@ -73,6 +73,12 @@ exports.AtelierDomain = class {
           id: 'video_translate',
           create_spec: [{ name: 'video_url', label: '视频源', required: true },
             { name: 'singing_detect', type: 'boolean', default: true }],
+        }, {
+          id: 'video_with_file',
+          label: '链接或本地视频',
+          create_spec: [{ name: 'video_url', type: 'text', label: '视频源', required: false },
+            { name: 'source_file', type: 'file', label: '本地视频', required: false },
+            { name: 'singing_detect', type: 'boolean', default: true }],
         }],
       },
     });

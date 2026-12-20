@@ -29,7 +29,7 @@ export function TaskCreatePanel({ pipelines = [], pipelineRegistry, accounts = [
   const defaults = { ...Object.fromEntries(fields.filter(field => field.default !== undefined).map(field => [field.name, field.default])), ...definition?.defaults, ...(initialVideoUrl ? { video_url: initialVideoUrl } : {}) };
   const values = params ?? defaults;
   const sourceField = fields.find(field => field.name === 'video_url');
-  const fileField = fields.find(field => field.name === 'source_file');
+  const fileField = fields.find(field => field.name === 'source_file' && field.type === 'file');
   const targetField = fields.find(field => field.type === 'publish_targets');
   const rawValues = useMemo(() => {
     try { return JSON.parse(raw) || {}; } catch { return {}; }
@@ -110,8 +110,8 @@ export function TaskCreatePanel({ pipelines = [], pipelineRegistry, accounts = [
       <p className="muted">{definition.id} · v{definition.version || '未声明'}</p>
       {fields.length ? <>
         {(sourceField || fileField) && <div className="task-source-field">
-          <div className="task-source-input" aria-live="polite"><Field label={sourceField?.label || '视频源'} error={!sourceFile && currentProbe.state === 'invalid' ? currentProbe.error : undefined}><Input aria-label={sourceField?.label || '视频源'} required={sourceField?.required && !sourceFile} value={values.video_url ?? ''} disabled={busy || disabled || importing || sourceField?.readOnly} onChange={event => changeParams({ ...values, video_url: event.target.value, source_file: undefined })}/></Field>{sourceReady && <span className="task-source-check" aria-label="视频源验证成功"><Icon name="check" size={16}/></span>}</div>
-          {onImportSource && !sourceField?.readOnly && !fileField?.readOnly && <FileUpload key={sourceFile?.virtual_path || definition.id} label="导入本地视频" accept="video/*" disabled={busy || disabled || importing} onFile={importSource}/>}
+          {sourceField && <div className="task-source-input" aria-live="polite"><Field label={sourceField.label || '视频源'} error={!sourceFile && currentProbe.state === 'invalid' ? currentProbe.error : undefined}><Input aria-label={sourceField.label || '视频源'} required={sourceField.required && !sourceFile} value={values.video_url ?? ''} disabled={busy || disabled || importing || sourceField.readOnly} onChange={event => changeParams({ ...values, video_url: event.target.value, source_file: undefined })}/></Field>{sourceReady && <span className="task-source-check" aria-label="视频源验证成功"><Icon name="check" size={16}/></span>}</div>}
+          {fileField && onImportSource && !fileField.readOnly && <FileUpload key={sourceFile?.virtual_path || definition.id} label={fileField.label || '导入本地视频'} accept="video/*" disabled={busy || disabled || importing} onFile={importSource}/>}
           {importing ? <p role="status">正在导入本地视频…</p> : sourceFile && <p>已导入 {sourceFileName(sourceFile)}</p>}
           {sourceFeedback}
         </div>}

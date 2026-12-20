@@ -199,7 +199,7 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 Web 域通过 `/api/component-batch-four` 用官方 SDK 调用只读的 `media.kinds` / `media.list`。资产文件位置是库内相对路径，资产库组件只展示目录和文件元数据。
 
 
-任务视频源可以是 HTTP(S) 链接或用户选择的本地视频。组件通过 `onImportSource(file)` 上传文件内容，`POST /api/task-source/import` 使用 Web SDK 归档一次并返回 `source_file: {owner, virtual_path}`。初次探测和重新验证均通过 `onProbeSource(source, {pipeline})` 调用 `engines.probe_source`（Ephemeral，每次等待 60 秒）。探测复用该 C4 引用或原 URL。提交本地任务只发送原 `source_file`，提交远端任务只发送探测返回的 `video_url`。改源、切换管线和关闭组件使旧探测响应失效。当前来源验证成功后可提交。任务视图从本地引用取文件名作为无标题时的展示，任务重试沿用 `job_id`。
+任务视频源可以是 HTTP(S) 链接或用户选择的本地视频。管线声明 `create_spec` 字段 `{name: "source_file", type: "file"}` 时，组件显示本地文件选择器。无字段声明时仍可通过原始 JSON 显式填写来源。组件通过 `onImportSource(file)` 上传文件内容，`POST /api/task-source/import` 使用 Web SDK 归档一次并返回 `source_file: {owner, virtual_path}`。初次探测和重新验证均通过 `onProbeSource(source, {pipeline})` 调用 `engines.probe_source`（Ephemeral，每次等待 60 秒）。探测复用该 C4 引用或原 URL。提交本地任务只发送原 `source_file`，提交远端任务只发送探测返回的 `video_url`。改源、切换管线和关闭组件使旧探测响应失效。当前来源验证成功后可提交。任务视图从本地引用取文件名作为无标题时的展示，任务重试沿用 `job_id`。
 
 来源展示元数据：新建任务将验证结果的 title、thumbnail、duration 分别传给 scheduler.submit 顶层 title、thumbnail、source_duration_sec，并随任务持久返回。TaskCard 优先使用任务自己的标题和源封面，时长优先使用来源时长；source_duration_sec 不替代成片 video_duration_sec。原链接保留在“源视频”入口。
 
