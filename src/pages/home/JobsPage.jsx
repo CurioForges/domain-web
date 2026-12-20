@@ -18,7 +18,8 @@ import {
 } from '../../library';
 import { invokeHandler } from '../../api/handler-call.mjs';
 import { invokePublisherHandler } from '../../api/publishers.mjs';
-import { probeTaskSource } from '../../api/task-source.mjs';
+import { importTaskSource, probeTaskSource } from '../../api/task-source.mjs';
+import { sourceFileName } from '../../task-source.mjs';
 import { getRuntimeAvailability, subscribeRuntimeAvailability, isDomainAvailable } from '../../runtime-domains.mjs';
 import { publisherText } from '../../publishers-view.mjs';
 import { publishRetryTargets, retryPublishPayload } from '../../publish-retry.mjs';
@@ -206,7 +207,7 @@ export default function JobsPage() {
     return jobs.filter(job => {
       if (status && job.status !== status) return false;
       if (!needle) return true;
-      return [job.job_id, job.video_url, job.title, job.task_type, job.pipeline, job.target_lang]
+      return [job.job_id, job.video_url, sourceFileName(job.source_file), job.title, job.task_type, job.pipeline, job.target_lang]
         .some(value => String(value || '').toLocaleLowerCase().includes(needle));
     });
   }, [jobs, query, status]);
@@ -368,7 +369,7 @@ export default function JobsPage() {
         {createLoading && <p className="muted" role="status">正在读取可用管线和发布账号…</p>}
         {createError && <p className="error-text" role="alert">任务创建数据读取失败：{createError}</p>}
         {publishersAvailable && createData?.accounts_error && <p className="muted" role="status">发布账号暂不可用：{createData.accounts_error}</p>}
-        {createData && <div className="jobs-create-modal-content"><TaskCreatePanel showPublishTargets={publishersAvailable} onProbeSource={probeTaskSource} pipelines={createData.pipelines || []} pipelineRegistry={createData.pipeline_registry} accounts={createData.accounts || []} onSubmit={submit} /></div>}
+        {createData && <div className="jobs-create-modal-content"><TaskCreatePanel showPublishTargets={publishersAvailable} onProbeSource={probeTaskSource} onImportSource={importTaskSource} pipelines={createData.pipelines || []} pipelineRegistry={createData.pipeline_registry} accounts={createData.accounts || []} onSubmit={submit} /></div>}
       </Modal>
 
       <section className="jobs-list-section" aria-label="任务列表">

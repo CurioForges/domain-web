@@ -45,13 +45,22 @@ test('public task creation probes local files through C4 and preserves URL and c
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   await page.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+  const imports = [];
+  const probes = [];
+  page.on('request', request => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname === '/api/task-source/import') imports.push(request);
+    if (pathname === '/api/handler-call' && request.postDataJSON().target === 'engines.probe_source') {
+      probes.push(request.postDataJSON().data.source);
+    }
+  });
 
   const cases = [
     { name: 'discovered video', title: 'Discovered video', url: 'https://fixture.invalid/discovered', channelId: 'video-owner' },
     { name: 'wrapped discovered video', title: 'Wrapped video', url: 'https://fixture.invalid/wrapped', channelId: 'wrapped-owner' },
     { name: 'replaced source', title: 'Discovered video', url: 'https://fixture.invalid/replacement', edit: true },
     { name: 'manual URL', url: 'https://fixture.invalid/manual', edit: true },
-    { name: 'server-local file', url: 'public/sample-result.mp4', edit: true, local: true },
+    { name: 'selected file is imported once, re-probed and reused for submission', local: true },
   ];
 
   for (const { name, title, url, channelId, edit, local } of cases) {
@@ -69,8 +78,25 @@ test('public task creation probes local files through C4 and preserves URL and c
       const dialog = page.getByRole('dialog', { name: title ? '创建视频任务' : '新建任务' });
       const input = dialog.getByRole('textbox', { name: '视频源' });
       await input.waitFor();
-      if (edit) await input.fill(url);
-      assert.equal(await input.inputValue(), url);
+      const firstProbe = probes.length;
+      let sourceFile;
+      if (local) {
+        const [imported] = await Promise.all([
+          page.waitForResponse(response => new URL(response.url()).pathname === '/api/task-source/import'),
+          dialog.getByLabel('导入本地视频').setInputFiles('public/sample-result.mp4'),
+        ]);
+        assert.equal(imported.status(), 201);
+        const recheck = dialog.getByRole('button', { name: '重新验证' });
+        await recheck.waitFor();
+        sourceFile = probes[firstProbe];
+        assert.equal(sourceFile.owner, 'web');
+        assert.match(sourceFile.virtual_path, /\/sample-result\.mp4$/);
+        await recheck.click();
+        assert.equal(await input.inputValue(), '');
+      } else {
+        if (edit) await input.fill(url);
+        assert.equal(await input.inputValue(), url);
+      }
       await dialog.getByText('视频源已验证', { exact: false }).waitFor();
       const [response] = await Promise.all([
         page.waitForResponse(candidate => new URL(candidate.url()).pathname === '/api/command'),
@@ -79,15 +105,33 @@ test('public task creation probes local files through C4 and preserves URL and c
 
       assert.equal(response.status(), 200, await response.text());
       const data = {
-        video_url: local ? url : url + '?canonical=1',
-        ...(local ? { title: 'sample-result.mp4', source_duration_sec: 12 } : {}),
+        ...(local ? { source_file: sourceFile, title: 'sample-result.mp4', source_duration_sec: 12 } : { video_url: url + '?canonical=1' }),
         target_lang: 'zh',
         priority: 5,
         task_type: 'video_translate',
         pipeline_params: { singing_detect: true, ...(channelId ? { channel_id: channelId } : {}) },
       };
       assert.deepEqual(response.request().postDataJSON(), { operation: 'submit', ...data });
-      assert.deepEqual((await response.json()).submission, { target: 'scheduler.submit', type: 'Durable', params: {}, data });
+      const job = await response.json();
+      assert.deepEqual(job.submission, { target: 'scheduler.submit', type: 'Durable', params: {}, data });
+      assert.deepEqual(probes.slice(firstProbe), local ? [sourceFile, sourceFile] : [url]);
+      assert.equal(imports.length, local ? 1 : 0);
+      if (local) {
+        assert.equal(job.video_url, '');
+        assert.deepEqual(job.source_file, sourceFile);
+        await page.goto(base + '/jobs');
+        const card = page.getByRole('article').filter({ hasText: 'sample-result.mp4' });
+        await card.waitFor();
+        assert.equal(await card.getByRole('link', { name: /源视频/ }).count(), 0);
+        const [retried] = await Promise.all([
+          page.waitForResponse(candidate => new URL(candidate.url()).pathname === '/api/command'),
+          card.getByRole('button', { name: '重试', exact: true }).click(),
+        ]);
+        assert.deepEqual(retried.request().postDataJSON(), { operation: 'retry', job_id: job.job_id });
+        assert.equal(retried.status(), 200);
+        assert.deepEqual((await retried.json()).source_file, sourceFile);
+        assert.equal(imports.length, 1);
+      }
     });
   }
 });

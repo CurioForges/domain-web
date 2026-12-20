@@ -261,12 +261,12 @@ const server = http.createServer(async (req, res) => {
       domain.send(`${input.domain}.settings_changed`,'Ephemeral',{},{}).catch(()=>{});
       return json(res,200,{section});
     }
-    if(req.method==='POST' && url.pathname==='/api/task-source/probe'){
-      const { source } = await body(req);
-      const virtualPath = `task-sources/${randomUUID()}/${path.basename(source)}`;
-      const { owner, virtual_path } = await fs.promises.writeFile(`vfs://${virtualPath}`, createReadStream(source));
-      const message_id = await domain.send('engines.probe_source', 'Ephemeral', {}, { source: { owner, virtual_path } });
-      return json(res, 200, { message_id });
+    if(req.method==='POST' && url.pathname==='/api/task-source/import'){
+      if(req.headers['content-type']!=='application/octet-stream')return json(res,415,{error:'请发送所选视频文件的内容'});
+      const filename = path.win32.basename(url.searchParams.get('name') || '') || 'video';
+      const virtualPath = `task-sources/${randomUUID()}/${filename}`;
+      const { owner, virtual_path } = await fs.promises.writeFile(`vfs://${virtualPath}`, req);
+      return json(res, 201, { source_file: { owner, virtual_path } });
     }
     if(req.method==='POST' && url.pathname==='/api/handler-call'){
       const input=await body(req,16*1024*1024);

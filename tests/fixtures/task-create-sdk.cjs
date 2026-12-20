@@ -28,6 +28,8 @@ exports.AtelierDomain = class {
   handlers = new Map();
   receipts = new Map();
   sequence = 0;
+  archivedSources = [];
+  localProbes = 0;
 
   handler(name, callback) { this.handlers.set(name, callback); }
   onObservation(callback) {
@@ -55,8 +57,9 @@ exports.AtelierDomain = class {
       const virtual_path = name.slice('vfs://'.length);
       assert.match(virtual_path, /^task-sources\/[\da-f-]+\/sample-result\.mp4$/);
       assert.deepEqual(Buffer.concat(chunks), await fs.promises.readFile('public/sample-result.mp4'));
-      this.archivedSource = { owner: 'web', virtual_path };
-      return this.archivedSource;
+      const source = { owner: 'web', virtual_path };
+      this.archivedSources.push(source);
+      return source;
     };
   }
 
@@ -81,7 +84,7 @@ exports.AtelierDomain = class {
     switch (target) {
       case 'daemons.channels': return { data: [channel] };
       case 'daemons.videos': return { data: videos };
-      case 'scheduler.list': return { data: { jobs: [] } };
+      case 'scheduler.list': return { data: { jobs: this.localJob ? [this.localJob] : [] } };
       default: throw new Error('Unexpected fixture read: ' + target);
     }
   }
@@ -128,14 +131,31 @@ exports.AtelierDomain = class {
           assert.match(data.source, /^https:\/\/fixture\.invalid\//);
           result = { ok: true, kind: 'remote', source: data.source + '?canonical=1' };
         } else {
-          assert.ok(this.archivedSource);
-          assert.deepEqual(data, { source: this.archivedSource });
-          result = { ok: true, kind: 'local', source: data.source, title: 'sample-result.mp4', duration: 12 };
+          assert.equal(this.archivedSources.length, 1);
+          assert.deepEqual(data, { source: this.archivedSources[0] });
+          this.localProbes++;
+          result = this.localProbes === 1
+            ? { ok: false, kind: 'local', source: data.source, error: { code: 'CANCELLED', message: '探测已取消' } }
+            : { ok: true, kind: 'local', source: data.source, title: 'sample-result.mp4', duration: 12 };
         }
         break;
       case 'scheduler.submit':
         // Echo the data actually handed to the transport. There is no scheduler behind the fixture.
-        result = { job_id: 'fixture-job', status: 'queued', submission: { target, type, params, data } };
+        result = { job_id: 'd49ab825-803a-4ac4-8719-77aa0911e9a2', status: 'queued', submission: { target, type, params, data } };
+        if (data.source_file) {
+          assert.equal(this.archivedSources.length, 1);
+          assert.equal(this.localProbes, 2);
+          assert.deepEqual(data.source_file, this.archivedSources[0]);
+          assert.equal(data.video_url, undefined);
+          result = { ...result, source_file: data.source_file, video_url: '' };
+          this.localJob = { job_id: result.job_id, status: 'failed', task_type: data.task_type, source_file: result.source_file, video_url: '' };
+        }
+        break;
+      case 'scheduler.retry':
+        assert.deepEqual(data, { job_id: this.localJob.job_id });
+        assert.deepEqual(this.localJob.source_file, this.archivedSources[0]);
+        this.localJob.status = 'queued';
+        result = this.localJob;
         break;
       default: throw new Error('Unexpected fixture message: ' + target);
     }

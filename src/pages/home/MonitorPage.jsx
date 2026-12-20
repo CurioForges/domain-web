@@ -22,7 +22,7 @@ import { AccountSelector } from '../../composites/AccountSelector';
 import { PublishTargetPicker } from '../../composites/PublishTargetPicker';
 import { readChannelPublishTargets } from '../../composites/ChannelPublishBindingMatrix';
 import { invokeHandler } from '../../api/handler-call.mjs';
-import { probeTaskSource } from '../../api/task-source.mjs';
+import { importTaskSource, probeTaskSource } from '../../api/task-source.mjs';
 import { getRuntimeAvailability, subscribeRuntimeAvailability, isDomainAvailable } from '../../runtime-domains.mjs';
 import { publishTargetsVisible, effectivePublishFilter } from '../../monitor-publish-view.mjs';
 import { publisherText } from '../../publishers-view.mjs';
@@ -417,7 +417,7 @@ export default function MonitorPage() {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-    return { ...result, video_url: result.video_url || payload.video_url };
+    return payload.source_file ? result : { ...result, video_url: result.video_url || payload.video_url };
   }, []);
   const recordCreatedVideoTask = useCallback(job => {
     setJobs(current => [job, ...current.filter(item => item.job_id !== job.job_id)]);
@@ -1096,6 +1096,7 @@ export default function MonitorPage() {
           <TaskCreatePanel
             showPublishTargets={publishersAvailable}
             onProbeSource={probeTaskSource}
+            onImportSource={importTaskSource}
             key={videoTaskDialog?.generation}
             pipelines={videoTaskCatalog.pipelines || []}
             pipelineRegistry={videoTaskCatalog.pipeline_registry}

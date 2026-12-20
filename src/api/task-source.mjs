@@ -1,16 +1,22 @@
-import { invokeHandler, post, waitForHandlerResult } from './handler-call.mjs';
+import { invokeHandler } from './handler-call.mjs';
 
-/** Probe media metadata, archiving server-local input before calling Engines. */
+export async function importTaskSource(file) {
+  const query = new URLSearchParams({ name: file.name });
+  const response = await fetch(`/api/task-source/import?${query}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  });
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error || `HTTP ${response.status}`);
+  return value.source_file;
+}
+
+/** Probe a URL or an existing C4 file without importing again. */
 export async function probeTaskSource(source) {
   let result;
-  const options = { waitAcrossTimeouts: true };
   try {
-    if (/^https?:\/\//i.test(source)) {
-      result = await invokeHandler('engines.probe_source', { source }, 'Ephemeral', 60, options);
-    } else {
-      const { message_id } = await post('/api/task-source/probe', { source });
-      result = await waitForHandlerResult(message_id, 60, options);
-    }
+    result = await invokeHandler('engines.probe_source', { source }, 'Ephemeral', 60, { waitAcrossTimeouts: true });
   } catch (error) {
     const detail = error.data?.reason || error.data?.error?.message;
     if (detail) throw new Error(detail);

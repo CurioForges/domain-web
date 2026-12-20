@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {Badge,Button,ConfirmDialog,Icon,Progress} from '../ui';
 import {elapsedLabel} from '../log-card-model.mjs';
 import {publishAccountHref} from '../publisher-links.mjs';
+import {sourceFileName} from '../task-source.mjs';
 export const taskLabels={idle:'待启动',queued:'排队中',running:'执行中',succeeded:'已完成',failed:'失败',cancelled:'已取消',cached:'复用检查点'};
 export const taskTone=status=>status==='failed'?'danger':status==='succeeded'||status==='cached'?'success':status==='running'?'accent':'neutral';
 const date=value=>value?new Date(value*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
@@ -31,7 +32,7 @@ export function TaskCard({job,media={},publisherAccounts=[],pipelineLabel,onActi
   const action=async name=>{setActing(true);setError('');try{await onAction(name,job);}catch(e){setError(e.message);}finally{setActing(false);}};
   const end=job.ended_at??(job.status==='running'?now:null);
   const params=job.params||job.pipeline_params||{};
-  const title=job.title||media.title||params.text||job.video_url||job.job_id;
+  const title=job.title||media.title||params.text||job.video_url||sourceFileName(job.source_file)||job.job_id;
   const sourceDuration=media.duration??job.source_duration_sec??job.video_duration_sec;
   const steps=job.steps||[],done=steps.filter(step=>['succeeded','cached'].includes(step.status)).length;
   const targets=Object.entries(job.publish_payload?.targets||{});
