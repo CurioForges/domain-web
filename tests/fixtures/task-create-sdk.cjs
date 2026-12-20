@@ -10,7 +10,10 @@ registerHooks({
   },
 });
 
-const domains = ['web', 'daemons', 'scheduler', 'pipelines', 'engines'].map((domain_id, index) => ({
+const domainIds = process.env.ATELIER_TEST_WITHOUT_DAEMONS === '1'
+  ? ['web', 'scheduler', 'pipelines', 'engines']
+  : ['web', 'daemons', 'scheduler', 'pipelines', 'engines'];
+const domains = domainIds.map((domain_id, index) => ({
   domain_id, status: 'active', instance_id: String(index + 1), routes: [],
 }));
 const channel = { channel_id: 'listed-channel', channel_name: 'Fixture channel', enabled: true };

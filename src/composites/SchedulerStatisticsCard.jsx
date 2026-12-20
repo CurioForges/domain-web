@@ -284,7 +284,7 @@ export function SchedulerStatisticsCard() {
   const [readinessError, setReadinessError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [breakdownLoading, setBreakdownLoading] = useState(false);
-  const [groupBy, setGroupBy] = useState('task_type');
+  const [groupBy, setGroupBy] = useState(() => (isDomainAvailable('daemons') ? 'channel_id' : 'task_type'));
   const [channelNames, setChannelNames] = useState(() => new Map());
   const [lastUpdated, setLastUpdated] = useState(null);
   const [runningJobDisplays, setRunningJobDisplays] = useState({});
@@ -293,6 +293,7 @@ export function SchedulerStatisticsCard() {
   const breakdownSequence = useRef(0);
   const channelSequence = useRef(0);
   const groupByRef = useRef(groupBy);
+  const defaultGroupResolved = useRef(false);
   const loadedData = useRef(EMPTY_DATA);
   groupByRef.current = groupBy;
 
@@ -432,13 +433,25 @@ export function SchedulerStatisticsCard() {
 
   useEffect(() => {
     mounted.current = true;
-    if (schedulerAvailable) refreshAll('task_type');
+    if (schedulerAvailable) refreshAll(groupByRef.current);
     return () => {
       mounted.current = false;
       fullSequence.current += 1;
       breakdownSequence.current += 1;
     };
   }, [refreshAll, schedulerAvailable]);
+
+  useEffect(() => {
+    if (!runtimeAvailability.initialized || defaultGroupResolved.current) return;
+    defaultGroupResolved.current = true;
+    // Before /api/assembly resolves, isDomainAvailable() is optimistically
+    // true so the first render starts with 按频道. If there is no monitor
+    // domain in this variant, settle back to the task-type default.
+    if (!isDomainAvailable('daemons') && groupByRef.current === 'channel_id') {
+      setGroupBy('task_type');
+      if (schedulerAvailable) void loadBreakdown('task_type');
+    }
+  }, [runtimeAvailability.initialized, schedulerAvailable, loadBreakdown]);
 
   const counts = data.overview?.by_status || {};
   const total = Number(data.overview?.total || 0);
