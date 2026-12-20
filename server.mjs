@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { KernelObservation } from './kernel-observation.mjs';
 import { MaintenanceObservation } from './maintenance-observation.mjs';
+import { loadGlossaryTerms } from './term-store.mjs';
 import { subtitleVtt } from './subtitle-format.mjs';
 import {SseChannel,eventTopics} from './sse-channel.mjs';
 import { listSettings, registerSettings, updateSettings } from './settings-store.mjs';
@@ -237,12 +238,11 @@ const server = http.createServer(async (req, res) => {
     if(req.method==='GET' && url.pathname==='/api/maintenance/progress')return json(res,200,await maintenance.activeProgress());
     if(req.method==='GET' && url.pathname==='/api/terms'){
       const [termsResult,handlersResult]=await Promise.allSettled([
-        domain.storageQuery({domain:'pipelines',category:'pipelines_glossary_terms',limit:2000}),
+        loadGlossaryTerms(options=>domain.storageQuery(options)),
         domain.queryHandlers({domain:'pipelines',include_inactive:false}),
       ]);
       if(termsResult.status==='rejected')throw termsResult.reason;
-      const query=termsResult.value?.data??termsResult.value;
-      const terms=Array.isArray(query?.items)?query.items.map(row=>({id:row.record_id,data:row.data})):[];
+      const terms=termsResult.value.map(row=>({id:row.record_id,data:row.data}));
       const handlers=handlersResult.status==='fulfilled'
         ?(handlersResult.value?.routes||[])
         :[];
@@ -413,7 +413,7 @@ const server = http.createServer(async (req, res) => {
         ['jobs',()=>request('scheduler.list','Ephemeral')],
         ['publish_tasks',publishersUp?()=>request('publishers.tasks','Ephemeral',{}, {kind:'publish',limit:500}):async()=>[]],
         ['bindings',()=>domain.storageQuery({domain:'scheduler',category:'scheduler_channel_targets',limit:500})],
-        ['terms',()=>domain.storageQuery({domain:'pipelines',category:'pipelines_glossary_terms',limit:2000})],
+        ['terms',()=>loadGlossaryTerms(options=>domain.storageQuery(options))],
         ['term_handlers',()=>domain.queryHandlers({domain:'pipelines',include_inactive:false})],
       ];
       const settled=await Promise.allSettled(requests.map(([,load])=>load()));
