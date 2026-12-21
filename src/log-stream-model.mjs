@@ -195,6 +195,7 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
 
     const engineCall = group.domain === 'engines' && group.kind === 'call';
     const pipelineCall = group.domain === 'pipelines' && group.kind === 'call';
+    const hasGroupProgress = !!group.progress;
     const doneMatch = String(ownFinish?.message || '').match(/完成\s*(\d+)\s*\/\s*(\d+)\s*项/);
     const durableTotal = doneMatch ? Number(doneMatch[2]) : total;
     const engineTotal = Number.isFinite(durableTotal) && durableTotal > 0 ? durableTotal : total;
@@ -222,7 +223,7 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
       endedAt,
       outcome,
       // 引擎调用与管线执行统一用进度卡：运行中显示进度，收口后显示绿色已完成/红色已失败。
-      mode: (engineCall || pipelineCall) ? 'progress' : ((isBatch && endedAt == null) ? 'progress' : 'lifecycle'),
+      mode: (engineCall || pipelineCall || hasGroupProgress) ? 'progress' : ((isBatch && endedAt == null) ? 'progress' : 'lifecycle'),
       entries: entries.length ? entries : undefined,
       records: cardRecords,
       record: engineCall ? {
@@ -236,10 +237,10 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
         failed: engineState === 'failed',
         interrupted: engineState === 'interrupted',
         message: (progressTrusted ? group.progress?.message : null) || runningStage || ownFinish?.message || message,
-      } : pipelineCall ? {
+      } : (pipelineCall || hasGroupProgress) ? {
         ...startRow,
         phase: '',
-        key: `pipeline:${group.id}`,
+        key: pipelineCall ? `pipeline:${group.id}` : `progress:${group.id}`,
         ephemeral: true,
         frac: progressTrusted && Number.isFinite(Number(group.progress?.frac))
           ? Math.max(0, Math.min(1, Number(group.progress.frac)))
