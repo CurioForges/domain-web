@@ -18,6 +18,9 @@ export {phaseInfo} from './log-model.mjs';
  */
 const SCOPE = /^scope:([A-Za-z_]+):(.+)$/;
 const rowIdentity = row => row.id != null ? `id:${row.id}` : `live:${row.stream_key ?? `${row.ts}:${row.phase}:${row.message}`}`;
+// 所有层级共用同一个「最新在前」的排序：原始记录看 ts，周期/子层看 startedAt。
+const newestRecordFirst = (a, b) => b.ts - a.ts;
+const newestCycleFirst = (a, b) => b.startedAt - a.startedAt;
 
 // 旧版会话/进程内部日志没有 call_id，或使用了 session:load/unload 的非法状态；
 // 这些是历史 hub_logs 里的孤儿行，不能在现代卡片语法里配对，直接不作为卡片输入。
@@ -163,12 +166,15 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
       endedAt: cycle.end?.ts,
       outcome: cycle.end ? (String(cycle.end.phase).includes(':fail:') ? 'failed' : 'completed') : undefined,
       // 周期内所有日志行都保留在这个周期下(含周期自身的开始/收口行),不静默丢弃任何记录。
-      records: [...new Set(cycle.rows)].sort((a, b) => b.ts - a.ts),
-      ...((cycle.children || []).length ? {entries: cycle.children.map(entryFor)} : {}),
+      records: [...new Set(cycle.rows)].sort(newestRecordFirst),
+      ...((cycle.children || []).length ? {entries: cycle.children.map(entryFor).sort(newestCycleFirst)} : {}),
     });
-    const entries = cycles.map(entryFor).sort((a, b) => b.startedAt - a.startedAt);
+    const entries = cycles.map(entryFor).sort(newestCycleFirst);
 
-    if (entries.length && group.loose.length) entries[entries.length - 1].records.push(...group.loose);
+    if (entries.length && group.loose.length) {
+      const oldest = entries[entries.length - 1];
+      oldest.records = [...oldest.records, ...group.loose].sort(newestRecordFirst);
+    }
     // 中断判定:只作为"进程被强杀、永远不会来收口行"的兜底。
     // 运行态快照本身最多 15s 才刷新一次,所以必须等这次调用**安静了足够久**才下结论,
     // 否则刚启动的调用会被旧快照误判成已中断。
@@ -191,7 +197,7 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
 
     // 调用自身的边界行(开始/收口):卡片正文已概括,但原始记录仍保留在卡片下,不丢行。
     const boundaryRows = group.rows.filter(r => phaseInfo(r.phase)?.kind === group.kind);
-    const cardRecords = [...boundaryRows, ...group.loose].sort((a, b) => b.ts - a.ts);
+    const cardRecords = [...boundaryRows, ...group.loose].sort(newestRecordFirst);
 
     const engineCall = group.domain === 'engines' && group.kind === 'call';
     const pipelineCall = group.domain === 'pipelines' && group.kind === 'call';
