@@ -196,6 +196,12 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
     const engineCall = group.domain === 'engines' && group.kind === 'call';
     const pipelineCall = group.domain === 'pipelines' && group.kind === 'call';
     const hasGroupProgress = !!group.progress;
+    // 工具任务完成后 ephemeral 进度会从 queryProgress 清掉；后台只有
+    // ffmpeg:start/finish（或 download:start/finish）生命周期行。完成后必须是 100%，
+    // 不能因此退回无进度条的 lifecycle 外观。
+    const completedToolProgress = group.domain === 'tools' && !hasGroupProgress
+      && outcome === 'completed' && ['ffmpeg', 'download'].includes(group.kind);
+    const showsProgress = engineCall || pipelineCall || hasGroupProgress || completedToolProgress;
     const doneMatch = String(ownFinish?.message || '').match(/完成\s*(\d+)\s*\/\s*(\d+)\s*项/);
     const durableTotal = doneMatch ? Number(doneMatch[2]) : total;
     const engineTotal = Number.isFinite(durableTotal) && durableTotal > 0 ? durableTotal : total;
@@ -223,7 +229,7 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
       endedAt,
       outcome,
       // 引擎调用与管线执行统一用进度卡：运行中显示进度，收口后显示绿色已完成/红色已失败。
-      mode: (engineCall || pipelineCall || hasGroupProgress) ? 'progress' : ((isBatch && endedAt == null) ? 'progress' : 'lifecycle'),
+      mode: showsProgress ? 'progress' : ((isBatch && endedAt == null) ? 'progress' : 'lifecycle'),
       entries: entries.length ? entries : undefined,
       records: cardRecords,
       record: engineCall ? {
@@ -237,7 +243,7 @@ export function buildLogCards(rows, {progress = [], runtime = null, filters = {}
         failed: engineState === 'failed',
         interrupted: engineState === 'interrupted',
         message: (progressTrusted ? group.progress?.message : null) || runningStage || ownFinish?.message || message,
-      } : (pipelineCall || hasGroupProgress) ? {
+      } : (pipelineCall || hasGroupProgress || completedToolProgress) ? {
         ...startRow,
         phase: '',
         key: pipelineCall ? `pipeline:${group.id}` : `progress:${group.id}`,

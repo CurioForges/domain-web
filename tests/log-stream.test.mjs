@@ -244,3 +244,16 @@ test('生命周期组挂上 ephemeral 进度后仍展示实时进度而不是静
   assert.equal(card.record.frac, 0.0822);
   assert.equal(card.records.length, 1);
 });
+
+test('工具完成且 ephemeral 进度清掉后,持久生命周期卡仍显示 100% 进度', () => {
+  const rows = [
+    {ts: 1, phase: 'ffmpeg:start:extract_audio:abc', source_domain: 'tools', component: 'ffmpeg', level: 'INFO', message: 'extract_audio 开始', id: 1},
+    {ts: 2, phase: 'ffmpeg:finish:extract_audio:abc', source_domain: 'tools', component: 'ffmpeg', level: 'INFO', message: 'extract_audio 完成 · out.wav · 12345 bytes', id: 2},
+  ];
+  const [card] = buildLogCards(rows);
+  assert.equal(card.mode, 'progress');
+  assert.equal(card.outcome, 'completed');
+  assert.equal(card.record.frac, 1);
+  assert.equal(card.record.done, true);
+  assert.equal(card.record.message, 'extract_audio 完成 · out.wav · 12345 bytes');
+});
