@@ -5,12 +5,19 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
-import {extractLogFiles,logCardMode,elapsedLabel} from '../src/log-card-model.mjs';
+import {extractLogFiles,logCardMode,elapsedLabel,expandedLogChildrenHeight} from '../src/log-card-model.mjs';
 test('read-only file extraction preserves order, spaces and original text',()=>{
   const text='输出 "/work/对白 01.wav"，图片 /work/frame.png 视频 C:\\media\\clip.mp4 日志 ./out/meta.json 重复 /work/frame.png';
   const files=extractLogFiles(text);assert.deepEqual(files.map(f=>f.type),['audio','image','video','file']);assert.equal(files[0].path,'/work/对白 01.wav');assert.equal(text.includes('"/work/对白 01.wav"'),true);
   assert.equal(extractLogFiles('不是路径')[0],undefined);
   assert.equal(logCardMode({phase:'infer:start:1'}),'lifecycle');assert.equal(logCardMode({phase:'infer:start:1',ephemeral:true}),'progress');assert.equal(elapsedLabel(65),'1:05.00');assert.equal(elapsedLabel(59.999),'1:00.00');assert.equal(elapsedLabel(3600),'1:00:00.00');assert.equal(elapsedLabel(3661.23),'1:01:01.23');
+});
+test('expanded log height uses the actual visible space below the card, capped at one viewport',()=>{
+  assert.equal(expandedLogChildrenHeight(564,940,550),390);
+  assert.equal(expandedLogChildrenHeight(564,940,900),40);
+  assert.equal(expandedLogChildrenHeight(564,940,1100),0);
+  assert.equal(expandedLogChildrenHeight(564,940,100),564);
+  assert.equal(expandedLogChildrenHeight(undefined,940,550),0);
 });
 test('one public card renders three modes, timer and supplied media without changing record',async()=>{
   const bundle=await build({entryPoints:[fileURLToPath(new URL('../src/library.js',import.meta.url))],bundle:true,platform:'node',format:'cjs',write:false,external:['react','react-dom'],loader:{'.css':'empty'}});const module={exports:{}};new Function('require','module','exports',bundle.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);

@@ -1,7 +1,7 @@
 import {AudioWaveform} from './AudioWaveform';
-import React,{useEffect,useMemo,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Badge,Button,Icon,Progress} from '../ui';
-import {extractLogFiles,logCardMode,elapsedLabel} from '../log-card-model.mjs';
+import {extractLogFiles,logCardMode,elapsedLabel,expandedLogChildrenHeight} from '../log-card-model.mjs';
 import {phaseState,progressState} from '../log-model.mjs';
 
 const logTimeFormatter=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
@@ -10,7 +10,22 @@ const logTimeFormatter=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai'
 export function LogCard({record,startedAt,endedAt,outcome,frozenAt,estimatedEnd,entries,records,displayMode,stages,expanded:controlledExpanded,onExpandedChange,resolveMedia,onDetails,now:fixedNow}){
   const [localExpanded,setLocalExpanded]=useState(false);
   const expanded=controlledExpanded??localExpanded;
+  const childrenRef=useRef(null);
   const nested=entries??(records?.length>1?records.map((row,index)=>({key:`${row.id??row.ts}:${index}`,record:row,displayMode:'record'})):[]);
+  useLayoutEffect(()=>{
+    const section=childrenRef.current,viewport=section?.closest('[data-log-scroll]');
+    if(!expanded||!section||!viewport)return undefined;
+    const update=()=>{
+      const bounds=viewport.getBoundingClientRect();
+      const next=`${expandedLogChildrenHeight(bounds.height,bounds.bottom,section.getBoundingClientRect().top)}px`;
+      if(section.style.getPropertyValue('--log-children-height')!==next)section.style.setProperty('--log-children-height',next);
+    };
+    update();
+    if(typeof ResizeObserver==='undefined')return undefined;
+    const observer=new ResizeObserver(update);observer.observe(viewport);
+    const content=section.closest('.log-stream-content');if(content)observer.observe(content);
+    return()=>{observer.disconnect();section.style.removeProperty('--log-children-height');};
+  },[expanded,nested.length]);
   const mode=displayMode??logCardMode(record),phase=phaseState(record.phase),state=progressState(record);
   const start=startedAt??(phase.label==='开始'?record.ts:null);
   const end=endedAt??(['已完成','已失败','已取消','已中断'].includes(phase.label)?record.ts:null);
@@ -52,6 +67,6 @@ export function LogCard({record,startedAt,endedAt,outcome,frozenAt,estimatedEnd,
     </div>{file&&<section ref={mediaRef} className="log-card-media" aria-label="日志媒体预览" title={`${file.path}${files.length>1?' · 在此滚动切换日志文件':''}`} tabIndex={files.length>1?0:undefined} onKeyDown={event=>{if(files.length>1&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();const index=files.indexOf(file);setSelected(files[(index+(event.key==='ArrowRight'?1:-1)+files.length)%files.length].path);}}}><div className="log-card-preview">
     {!src?<p className="log-card-unavailable">{file.type==='file'?'该文件类型暂不支持内嵌预览':'已识别媒体路径，尚未提供可访问的预览地址'}</p>:failed?<p role="status" className="log-card-unavailable">媒体不可访问或浏览器不支持此格式。{failed}</p>:file.type==='audio'?<div className="log-audio-preview"><AudioWaveform src={src}/><audio key={src} controls preload="none" src={src} aria-label={file.name} onError={()=>setFailed('请检查文件地址。')}/></div>:file.type==='video'?<video key={src} controls preload="metadata" src={src} aria-label={file.name} onError={()=>setFailed('请检查文件地址。')}/>:file.type==='image'?<img key={src} src={src} alt={file.name} loading="lazy" onError={()=>setFailed('请检查文件地址。')}/>:<p className="log-card-unavailable">该文件类型暂不支持内嵌预览</p>}</div></section>}
     </div>{mode==='progress'&&<Progress value={state.value} label={state.label} tone={state.tone} indeterminate={state.indeterminate} indeterminateLabel={state.label}/>}<footer><span>{record.audit_projection?'调用审计 · 聚合展示':`${record.id?`#${record.id}`:'实时记录'} · 原文保留`}</span>{nested.length>0&&<Button size="small" variant="ghost" aria-expanded={expanded} onClick={()=>onExpandedChange?onExpandedChange(!expanded):setLocalExpanded(!expanded)}>{expanded?'收起日志':'展开日志'} · {nested.length}</Button>}{onDetails&&<Button size="small" variant="ghost" onClick={()=>onDetails(record)}>查看原始记录 <Icon name="arrow" size={12}/></Button>}</footer>
-    {expanded&&nested.length>0&&<section className="log-card-children" aria-label="聚合子日志" tabIndex={0}>{nested.map(item=><LogCard key={item.key} {...item} resolveMedia={resolveMedia} onDetails={onDetails}/>)}</section>}
+    {expanded&&nested.length>0&&<section ref={childrenRef} className="log-card-children" aria-label="聚合子日志" tabIndex={0}>{nested.map(item=><LogCard key={item.key} {...item} resolveMedia={resolveMedia} onDetails={onDetails}/>)}</section>}
   </article>;
 }
