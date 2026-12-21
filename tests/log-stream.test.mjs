@@ -166,6 +166,31 @@ test('多阶段引擎的阶段边界渲染成"阶段"周期，子引擎周期嵌
   assert.deepEqual(card.stages, {total: 1, completed: 1, failed: 0, current: ''});
 });
 
+test('阶段里的子周期与兜底 scoped 记录也遵循最新在前的排序', () => {
+  const rows = [
+    {ts: 1, phase: 'call:start:S', source_domain: 'engines', component: 'ImageGenEngine', level: 'INFO', message: '引擎调用开始 ImageGenEngine'},
+    {ts: 2, phase: 'stage:start:S', source_domain: 'engines', component: 'ImageGenEngine', level: 'INFO', message: '阶段 1/2 文本编码·开始'},
+    {ts: 3, phase: 'load:start:S', source_domain: 'engines', component: 'Encode', level: 'INFO', message: '载入开始'},
+    {ts: 4, phase: 'load:finish:S', source_domain: 'engines', component: 'Encode', level: 'INFO', message: '载入完成,耗时 1.00 秒'},
+    {ts: 5, phase: 'load:start:S', source_domain: 'engines', component: 'Decode', level: 'INFO', message: '载入开始'},
+    {ts: 6, phase: 'load:finish:S', source_domain: 'engines', component: 'Decode', level: 'INFO', message: '载入完成,耗时 1.00 秒'},
+    {ts: 7, phase: 'stage:finish:S', source_domain: 'engines', component: 'ImageGenEngine', level: 'INFO', message: '阶段 1/2 文本编码·完成'},
+    {ts: 8, phase: 'stage:start:S', source_domain: 'engines', component: 'ImageGenEngine', level: 'INFO', message: '阶段 2/2 去噪·开始'},
+    {ts: 9, phase: 'stage:finish:S', source_domain: 'engines', component: 'ImageGenEngine', level: 'INFO', message: '阶段 2/2 去噪·完成'},
+    {ts: 10, phase: 'load:start:S', source_domain: 'engines', component: 'Decode', level: 'INFO', message: '载入开始'},
+    {ts: 11, phase: 'load:finish:S', source_domain: 'engines', component: 'Decode', level: 'INFO', message: '载入完成,耗时 1.00 秒'},
+    {ts: 12, phase: 'scope:load:S', source_domain: 'engines', component: 'Decode', level: 'INFO', message: '事后兜底日志'},
+    {ts: 13, phase: 'call:finish:S', source_domain: 'engines', component: 'ImageGenEngine', level: 'INFO', message: '引擎调用完成 ImageGenEngine，耗时 10.00 秒'},
+  ];
+  const [card] = buildLogCards(rows, {runtime: active()});
+  const stage = card.entries.find(entry => entry.startedAt === 2);
+  assert.deepEqual(stage.entries.map(entry => entry.startedAt), [5, 3], '阶段子周期最新在前');
+  const fallback = card.entries.at(-1);
+  assert.equal(fallback.startedAt, 2);
+  assert.equal(fallback.records[0].ts, 12, '兜底 scoped 行加回后仍按 ts 最新在前');
+  assert.deepEqual(fallback.records.map(row => row.ts), [...fallback.records.map(row => row.ts)].sort((a, b) => b - a));
+});
+
 test('未收口的多阶段调用:正文显示当前阶段,进度条按已完成阶段计数', () => {
   const rows = [
     {ts: 1, phase: 'call:start:R', source_domain: 'engines', component: 'ImageGenEngine', level: 'INFO', message: '引擎调用开始 ImageGenEngine'},
