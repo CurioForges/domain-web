@@ -228,3 +228,19 @@ test('载入收口不代表调用结束;收口日志缺失时用审计终态兜�
   assert.equal(card.outcome, 'completed', '审计终态应补上收口');
   assert.equal(card.endedAt, 60);
 });
+
+test('生命周期组挂上 ephemeral 进度后仍展示实时进度而不是静态的开始记录', () => {
+  const rows = [
+    {ts: 1, phase: 'download:start:X', source_domain: 'tools', component: 'download', level: 'INFO', message: '开始下载视频', id: 1},
+  ];
+  const progress = {
+    ts: 10, source_domain: 'tools', component: 'download', key: 'ytdlp:X',
+    state: 'running', frac: 0.0822, ephemeral: true,
+    message: '下载视频 8% · 38.2 KB/s · ETA 3:24:34',
+  };
+  const [card] = buildLogCards(rows, {progress: [progress]});
+  assert.equal(card.mode, 'progress');
+  assert.equal(card.record.message, progress.message);
+  assert.equal(card.record.frac, 0.0822);
+  assert.equal(card.records.length, 1);
+});
