@@ -1,6 +1,6 @@
 import React,{useState,useEffect,useRef,useCallback} from 'react';
 import {LogCard,Button,Badge} from './library';
-import {causalCardFacts,projectCausalChildren} from './log-stream-model.mjs';
+import {causalCardFacts,projectCausalChildren,isOrdinaryLog} from './log-stream-model.mjs';
 
 async function query(params,signal){
  const response=await fetch('/api/logs?'+new URLSearchParams(params),{signal});
@@ -12,8 +12,7 @@ const rowKey=row=>row.causal?.event_id??row.id??row.stream_key??JSON.stringify([
 function RawLog({row,resolveMedia,onDetails}){
  return <LogCard record={row} displayMode="record" resolveMedia={resolveMedia} onDetails={onDetails}/>;
 }
-const asChild=node=>({key:'message:'+node.message_id,messageId:node.message_id,node,
- record:{ts:node.lifecycle?.receipt_timestamp!=null?node.lifecycle.receipt_timestamp/1000:undefined,source_domain:node.source_domain,component:node.target,message:node.target||node.message_id,phase:'',level:'INFO',causal:node},records:[],mode:'record'});
+
 
 export function CausalLogCard({item,expanded:controlled,onExpandedChange,resolveMedia,onDetails}){
  const [local,setLocal]=useState(false),expanded=controlled??local;
@@ -41,9 +40,9 @@ export function CausalLogCard({item,expanded:controlled,onExpandedChange,resolve
  useEffect(()=>{if(expanded)load();return()=>request.current?.abort();},[expanded,load]);
  const rows=[...new Map([...(item.records||[]),...(detail?.logs||[])].map(row=>[rowKey(row),row])).values()];
  const facts=causalCardFacts(item.node,rows);
- const knownChildren=[...(item.entries||[]).filter(entry=>entry.messageId)];
+ const knownChildren=[...(item.entries||[]).filter(entry=>entry.messageId&&entry.records?.some(isOrdinaryLog))];
  const childMap=new Map(knownChildren.map(entry=>[entry.messageId,entry]));
- for(const node of relations?.nodes||[]){const old=childMap.get(node.message_id);childMap.set(node.message_id,old?{...old,node}:asChild(node));}
+ for(const node of relations?.nodes||[]){const old=childMap.get(node.message_id);if(old)childMap.set(node.message_id,{...old,node});}
  const projection=projectCausalChildren(rows,[...childMap.values()],detail?.period_ends_unknown||[]);
  const base=item.record;
  const summary={...base,phase:'',message:base.message||item.node?.target||id};
@@ -60,13 +59,12 @@ export function CausalLogCard({item,expanded:controlled,onExpandedChange,resolve
       {detail?.records_missed>0&&<Badge tone="warning">内核报告遗漏 {detail.records_missed}</Badge>}
       {projection.periods.map(period=><LogCard key={period.key} record={period.record} displayMode="lifecycle"
         startedAt={period.startedAt} endedAt={period.endedAt} outcome={period.outcome} statusLabel={period.label}
-        expandable resolveMedia={resolveMedia} onDetails={onDetails} childrenContent={<>
+        expandable resolveMedia={resolveMedia} childrenContent={<>
           {period.rows.map(row=><RawLog key={rowKey(row)} row={row} resolveMedia={resolveMedia} onDetails={onDetails}/>)}
           {period.children.map(renderChild)}
         </>}/>)}
       {projection.children.map(renderChild)}
       {projection.rows.map(row=><RawLog key={rowKey(row)} row={row} resolveMedia={resolveMedia} onDetails={onDetails}/>)}
-      {relations?.has_more&&<Button disabled={loading} size="small" onClick={()=>load('children',relations.next_relation_cursor)}>更多子调用</Button>}
       {detail?.has_more&&<Button disabled={loading} size="small" onClick={()=>load('detail',detail.next_before_id)}>更多日志</Button>}
       <Button size="small" variant="ghost" disabled={loading} onClick={()=>load()}>刷新此卡片</Button>
     </>}

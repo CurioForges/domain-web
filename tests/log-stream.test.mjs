@@ -51,9 +51,9 @@ test('verified parent card contains matching child and remains visible under chi
  assert.equal(card.messageId,'root');assert.equal(card.entries[0].messageId,'child');
 });
 test('period association uses the kernel period identity and generation only',()=>{
- const rows=[row(1,{causal:causal('r','1',{event:'period_start',period_instance:7,period_name:'load',producer_generation:2,kernel_instance:'k'})}),row(2,{causal:causal('r','2',{event:'period_finish',period_instance:7,scope_status:'completed',producer_generation:2,kernel_instance:'k'})}),row(3,{causal:causal('r','3',{event:'period_start',period_instance:8,producer_generation:2,kernel_instance:'k'})})];
- const child={messageId:'c',node:{attribution:'verified',source_period_instance:7,source_generation:2}};
- const unrelated={messageId:'u',node:{attribution:'verified',source_period_instance:7,source_generation:3}};
+ const rows=[row(1,{causal:causal('r','1',{event:'period_start',period_instance:7,period_name:'load',producer_generation:2,kernel_instance:'k'})}),row(2,{causal:causal('r','2',{event:'period_finish',period_instance:7,scope_status:'completed',producer_generation:2,kernel_instance:'k'})}),row(3,{causal:causal('r','3',{event:'period_start',period_instance:8,producer_generation:2,kernel_instance:'k'})}),row(4,{message:'visible',causal:causal('r','4',{event:'log',period_instance:8,producer_generation:2,kernel_instance:'k'})})];
+ const child={messageId:'c',records:[row(9)],record:row(9),node:{attribution:'verified',source_period_instance:7,source_generation:2}};
+ const unrelated={messageId:'u',records:[row(10)],record:row(10),node:{attribution:'verified',source_period_instance:7,source_generation:3}};
  const result=projectCausalChildren(rows,[child,unrelated],[{message_id:'r',period_instance:8}]);
  assert.equal(result.periods[0].children[0],child);assert.equal(result.children[0],unrelated);
  assert.equal(result.periods[0].endedAt,2);assert.equal(result.periods[1].endedAt,undefined);
@@ -74,4 +74,18 @@ test('infrastructure and other lifecycle-only messages cannot spawn cards or fol
  const [card]=buildLogCards([queryStatus,businessStatus,ordinary]);
  assert.equal(card.messageId,'b');assert.equal(card.record.message,'ordinary output');
  assert.equal(causalCardFacts(card.node,card.records).outcome,'completed');
+});
+
+test('expanded card projects ordinary logs only, not structural receipts or empty periods',()=>{
+ const rows=[
+  row(1,{causal:causal('m','1',{event:'submission'})}),
+  row(2,{causal:causal('m','2',{event:'message_status',status:'completed'})}),
+  row(3,{causal:causal('m','3',{event:'handler_enter'})}),
+  row(4,{message:'ordinary',causal:causal('m','4',{event:'log'})}),
+  row(5,{causal:causal('m','5',{event:'period_start',period_instance:1,producer_generation:2})}),
+  row(6,{causal:causal('m','6',{event:'period_finish',period_instance:1,producer_generation:2})}),
+ ];
+ const eventOnly={messageId:'e',node:{attribution:'verified'},records:[row(8,{causal:causal('e','8',{event:'submission'})})]};
+ const result=projectCausalChildren(rows,[eventOnly]);
+ assert.deepEqual(result.rows.map(r=>r.message),['ordinary']);assert.equal(result.periods.length,0);assert.equal(result.children.length,0);
 });

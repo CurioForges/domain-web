@@ -1,5 +1,6 @@
 import {logKey,filterLogs} from './log-model.mjs';
 export {phaseInfo} from './log-model.mjs';
+export const isOrdinaryLog=row=>!row.causal?.event||row.causal.event==='log';
 
 // Only the kernel's message identity groups records. A text phase/key/time is not a causal edge.
 export function buildLogCards(rows,{progress=[],filters={}}={}) {
@@ -18,7 +19,7 @@ export function buildLogCards(rows,{progress=[],filters={}}={}) {
   // In particular, QueryLogs observations must never trigger another QueryLogs.
   const cards=[...groups].flatMap(([id,records])=>{
     const ordered=[...records].sort((a,b)=>b.ts-a.ts||(b.id??0)-(a.id??0));
-    const ordinary=ordered.filter(row=>!row.causal?.event||row.causal.event==='log');
+    const ordinary=ordered.filter(isOrdinaryLog);
     if(!ordinary.length)return [];
     const node=ordered.find(row=>row.causal?.attribution==='verified')?.causal||ordinary[0].causal;
     return [{key:'message:'+id,messageId:id,node,record:ordinary[0],records:ordered,mode:'record',entries:[]}];
@@ -31,7 +32,7 @@ export function buildLogCards(rows,{progress=[],filters={}}={}) {
   }
   const matches=(card,seen=new Set())=>{
     if(seen.has(card.key))return false;seen.add(card.key);
-    return filterLogs(card.records,filters).length||card.entries?.some(child=>matches(child,seen));
+    return filterLogs(card.records.filter(isOrdinaryLog),filters).length||card.entries?.some(child=>matches(child,seen));
   };
   for(const row of progress)plain.push({key:'progress:'+JSON.stringify([row.source_domain,row.key]),record:row,records:[row],mode:'progress'});
   return [...cards.filter(card=>!children.has(card.messageId)),...plain].filter(card=>matches(card)).sort((a,b)=>b.record.ts-a.record.ts);
@@ -55,13 +56,14 @@ export function projectCausalChildren(rows,children,unknownEnds=[]){
   const periods=new Map(),loose=[];
   for(const row of rows){
     const id=row.causal?.period_instance;
-    if(id==null){loose.push(row);continue;}
+    if(id==null){if(isOrdinaryLog(row))loose.push(row);continue;}
     const key=JSON.stringify([row.causal.kernel_instance,row.causal.producer_generation,id]);
     if(!periods.has(key))periods.set(key,{key,instance:id,generation:row.causal.producer_generation,rows:[],children:[]});
     periods.get(key).rows.push(row);
   }
   const direct=[];
   for(const child of children){
+    if(!child.records?.some(isOrdinaryLog))continue;
     const node=child.node;
     const matches=[...periods.values()].filter(period=>node?.attribution==='verified'&&node.source_period_instance===period.instance&&node.source_generation===period.generation);
     if(matches.length===1)matches[0].children.push(child);else direct.push(child);
@@ -69,9 +71,11 @@ export function projectCausalChildren(rows,children,unknownEnds=[]){
   return {rows:loose.sort((a,b)=>b.ts-a.ts),children:direct,periods:[...periods.values()].map(period=>{
     const start=period.rows.find(row=>row.causal.event==='period_start');
     const end=period.rows.find(row=>['period_finish','period_interrupted'].includes(row.causal.event));
-    const record=start||end||period.rows[0],state=end?.causal.scope_status;
-    const unknown=unknownEnds.some(item=>item.message_id===record.causal.message_id&&item.period_instance===period.instance);
-    return {...period,record:{...record,phase:'',message:record.causal.period_name||record.message},startedAt: end?start?.ts:undefined,endedAt:end?.ts,
+    const fact=start||end||period.rows[0],state=end?.causal.scope_status;
+    const ordinary=period.rows.filter(isOrdinaryLog);
+    const record=ordinary[0]||period.children[0]?.record||fact;
+    const unknown=unknownEnds.some(item=>item.message_id===fact.causal.message_id&&item.period_instance===period.instance);
+    return {...period,rows:ordinary,record:{...record,phase:'',message:fact.causal.period_name||'周期'},startedAt: end?start?.ts:undefined,endedAt:end?.ts,
       outcome:outcomes[state]||'unknown',label:unknown?'结束证据缺失':labels[state]||state||(start?'已观察到开始':'开始证据缺失')};
-  })};
+  }).filter(period=>period.rows.length||period.children.length)};
 }
