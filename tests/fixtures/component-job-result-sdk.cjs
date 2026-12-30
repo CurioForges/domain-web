@@ -77,7 +77,13 @@ exports.AtelierDomain = class {
   async runAsync({ onStart }) { await onStart(); }
 
   async request(target, type, params, data) {
-    if (target === 'scheduler.get' && data.job_id === jobId) return { data: job };
+    if (target === 'scheduler.list') return { data: { jobs: [job] } };
+    if (target === 'daemons.videos') return { data: [] };
+    if (target === 'pipelines.inspect') return { data: { runs: [], checkpoints: [] } };
+    if (target === 'scheduler.get' && data.job_id === jobId) {
+      if (missingField === 'list_no_reads') throw new Error('list must not query scheduler.get');
+      return { data: job };
+    }
     throw new Error('Unexpected fixture read: ' + target);
   }
 
@@ -89,6 +95,7 @@ exports.AtelierDomain = class {
   }
 
   async getObject(virtualPath) {
+    if (missingField === 'list_no_reads') throw new Error('list must not resolve objects');
     const value = Object.values(objects).find(item => item.virtual_path === virtualPath);
     if (!value || value.field === missingField) throw Object.assign(new Error('fixture object unavailable'), { status: 404 });
     return value;
