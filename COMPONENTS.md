@@ -157,7 +157,7 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 | PublishTargetPicker | `accounts` 为 publishers.accounts 原数组；`value` = `[{connection_id,visibility,declaration}]`；`onChange`。connection_id 使用账号 key，空声明保留。 |
 | TaskCreatePanel | `pipelines` = Pipeline 域推送的完整声明快照；`accounts`；`onSubmit({video_url,target_lang,priority,task_type,pipeline_params})`；`onProbeSource(source,{pipeline})`。无 fields 时显式 JSON 编辑；失败重提沿用同一次 request_id。 |
 
-展示入口 `/#batch-one`。展示层通过官方 SDK 读取实际域；控件内部不自建任务状态机、不触发外部发布。已有 PipelineLab 保留用于原迁移回归。
+展示入口 `/#batch-one`。展示层通过原生 ABI 读取实际域；控件内部不自建任务状态机、不触发外部发布。已有 PipelineLab 保留用于原迁移回归。
 `TaskCard` 审核调整：整行单栏，左侧 16:9 封面，右侧详细任务数据；新增 `media`（按 video_url 匹配 daemons.videos 原始数据）与 `pipelineLabel`。封面来自 thumbnail/cover_url；无封面、读取失败均明确占位，绝不虚构。显示频道、语言、优先级、创建/开始/结束、步骤计数和逐目标发布状态。
 `TaskDetailsDrawer`：任务卡片查看详情的正式目标。props 为 open/onClose/job/definition/inspection/loading/error/onRefresh；inspection 原样来自 `pipelines.inspect(view=job)`，仅包含当前管线执行审计的 runs 与 checkpoints。展示所选 attempt 步骤和产物，历史尝试不借用最新输出；检查点标明跨重试共享。当前替身产物明确标识，未伪造媒体文件。
 
@@ -183,7 +183,7 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 |---|---|
 | ChannelPublishBindingMatrix | daemons.channels × publishers.accounts + `domain.storage.query({domain:'scheduler',category:'scheduler_channel_targets'})`；保存调用 `scheduler.channel_targets_edit`，保留逐账号 visibility/declaration，新增边用域规则默认值。 |
 | PublishActivityCalendar | 与 Studio 原 `PublishActivity` 保持相同语义：以 `daemons.videos.published_at` 统计绑定频道源视频上传活跃度，不代表 Atelier 对外发布；绑定边将账号映射到频道。 |
-| TermReviewPanel | 读取 Web 域通过原生 SDK 跨域读取的 `pipelines_glossary_terms`，展示 `term/translation/domains/aliases/status/source/context/gloss/origin`；支持关键词、领域、状态筛选，以及候选确认、退回、编辑、删除、清理。实际可用操作由 `pipelines.video_term_add/edit/remove/clear` 注册状态决定。 |
+| TermReviewPanel | 读取 Web 域通过原生 ABI 跨域读取的 `pipelines_glossary_terms`，展示 `term/translation/domains/aliases/status/source/context/gloss/origin`；支持关键词、领域、状态筛选，以及候选确认、退回、编辑、删除、清理。实际可用操作由 `pipelines.video_term_add/edit/remove/clear` 注册状态决定。 |
 
 入口 `/#batch-three`。四个组件按当前各域真实字段构建；缺少账号、绑定、分配或术语时展示实际空态。正式页面 `/terms` 复用 `TermReviewPanel`；新增与编辑表单通过统一表单、弹窗组件完成，写操作使用上述四个处理器。
 
@@ -196,10 +196,10 @@ LogCard 多文件切换：预览区滚轮向下/向上切换下一个/上一个�
 | MediaAssetLibrary | `kinds` = `media.kinds`；`assets` = `media.list` 返回的 `{kind,score,asset}`；动态类型、文本和归档筛选；选中后在详情区显示记录。页面负责加载和刷新。 |
 | MediaAssetDetail | `asset` = media `AssetBase` 原始形状，`kind` = 类型插件声明；动态字段标签、文件角色与元数据、关联、标签及来源。只显示文件元信息，不构造文件 URL。 |
 
-Web 域通过 `/api/component-batch-four` 用官方 SDK 调用只读的 `media.kinds` / `media.list`。资产文件位置是库内相对路径，资产库组件只展示目录和文件元数据。
+Web 域通过 `/api/component-batch-four` 用原生 ABI 调用只读的 `media.kinds` / `media.list`。资产文件位置是库内相对路径，资产库组件只展示目录和文件元数据。
 
 
-任务视频源可以是 HTTP(S) 链接或用户选择的本地视频。管线声明 `create_spec` 字段 `{name: "source_file", type: "file"}` 时，组件显示本地文件选择器。无字段声明时仍可通过原始 JSON 显式填写来源。组件通过 `onImportSource(file)` 上传文件内容，`POST /api/task-source/import` 使用 Web SDK 归档一次并返回 `source_file: {owner, virtual_path}`。初次探测和重新验证均通过 `onProbeSource(source, {pipeline})` 调用 `engines.probe_source`（Ephemeral，每次等待 60 秒）。探测复用该 C4 引用或原 URL。提交本地任务只发送原 `source_file`，提交远端任务只发送探测返回的 `video_url`。改源、切换管线和关闭组件使旧探测响应失效。当前来源验证成功后可提交。任务视图从本地引用取文件名作为无标题时的展示，任务重试沿用 `job_id`。
+任务视频源可以是 HTTP(S) 链接或用户选择的本地视频。管线声明 `create_spec` 字段 `{name: "source_file", type: "file"}` 时，组件显示本地文件选择器。无字段声明时仍可通过原始 JSON 显式填写来源。组件通过 `onImportSource(file)` 上传文件内容，`POST /api/task-source/import` 使用 Web 原生 C4 staging/put 归档一次并返回 `source_file: {owner, virtual_path}`。初次探测和重新验证均通过 `onProbeSource(source, {pipeline})` 调用 `engines.probe_source`（Ephemeral，每次等待 60 秒）。探测复用该 C4 引用或原 URL。提交本地任务只发送原 `source_file`，提交远端任务只发送探测返回的 `video_url`。改源、切换管线和关闭组件使旧探测响应失效。当前来源验证成功后可提交。任务视图从本地引用取文件名作为无标题时的展示，任务重试沿用 `job_id`。
 
 来源展示元数据：新建任务将验证结果的 title、thumbnail、duration 分别传给 scheduler.submit 顶层 title、thumbnail、source_duration_sec，并随任务持久返回。TaskCard 优先使用任务自己的标题和源封面，时长优先使用来源时长；source_duration_sec 不替代成片 video_duration_sec。原链接保留在“源视频”入口。
 

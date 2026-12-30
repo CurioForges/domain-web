@@ -1,4 +1,4 @@
-/** One-shot workshop calls use the Web domain's native SDK result lifecycle. */
+/** One-shot workshop calls use the Web domain's native ABI completion lifecycle. */
 async function post(path,data){
   const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const value=await response.json();
@@ -7,6 +7,6 @@ async function post(path,data){
 }
 export async function invokeHandler(target,data,messageType='Volatile'){
   const sent=await post('/api/handler-call',{target,message_type:messageType,params:{},data});
-  try{return (await post('/api/handler-result',{message_id:sent.message_id,timeout:30})).receipt.data;}
-  finally{await post('/api/handler-forget',{message_id:sent.message_id});}
+  try{return (await post('/api/handler-result',{operation_id:sent.operation_id,timeout:30})).receipt.data;}
+  finally{await post('/api/handler-forget',{operation_id:sent.operation_id});}
 }
