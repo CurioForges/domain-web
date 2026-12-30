@@ -18,7 +18,7 @@ const asChild=node=>({key:'message:'+node.message_id,messageId:node.message_id,n
 export function CausalLogCard({item,expanded:controlled,onExpandedChange,resolveMedia,onDetails}){
  const [local,setLocal]=useState(false),expanded=controlled??local;
  const [detail,setDetail]=useState(null),[relations,setRelations]=useState(null);
- const [loading,setLoading]=useState(false),[error,setError]=useState(''),[summaryNode,setSummaryNode]=useState(null);
+ const [loading,setLoading]=useState(false),[error,setError]=useState('');
  const request=useRef(null);
  const id=item.messageId;
  const load=useCallback(async(kind='both',cursor=null)=>{
@@ -39,16 +39,8 @@ export function CausalLogCard({item,expanded:controlled,onExpandedChange,resolve
    finally{if(!controller.signal.aborted)setLoading(false);}
  },[id]);
  useEffect(()=>{if(expanded)load();return()=>request.current?.abort();},[expanded,load]);
- useEffect(()=>{
-   if(item.node?.lifecycle||!id)return;
-   const controller=new AbortController();
-   query({message_id:id,relation:'subtree',limit:'1'},controller.signal)
-     .then(page=>{if(!controller.signal.aborted)setSummaryNode(page.nodes.find(node=>node.message_id===id)||null);})
-     .catch(()=>{}); // The open card exposes errors and can explicitly retry.
-   return()=>controller.abort();
- },[id,item.node?.lifecycle]);
  const rows=[...new Map([...(item.records||[]),...(detail?.logs||[])].map(row=>[rowKey(row),row])).values()];
- const facts=causalCardFacts(summaryNode??item.node,rows);
+ const facts=causalCardFacts(item.node,rows);
  const knownChildren=[...(item.entries||[]).filter(entry=>entry.messageId)];
  const childMap=new Map(knownChildren.map(entry=>[entry.messageId,entry]));
  for(const node of relations?.nodes||[]){const old=childMap.get(node.message_id);childMap.set(node.message_id,old?{...old,node}:asChild(node));}

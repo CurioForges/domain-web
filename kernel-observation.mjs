@@ -5,7 +5,13 @@ export class KernelObservation {
     this.domain=domain;this.channel=new SseChannel('kernel-log-stream connected');
     domain.onLog(record=>this.publish(record));
   }
-  publish(record) { this.channel.publish('',record); }
+  publish(record) {
+    // These are this view's own infrastructure read observations, not entries
+    // in its ordinary log feed. They remain queryable from the kernel.
+    const c=record?.causal;
+    if(c?.source_domain==='web'&&c.target==='kernel.logger'&&c.event!=='log')return;
+    this.channel.publish('',record);
+  }
   async history(searchParams) {
     // 支持的筛选与内核 QueryLogs 对齐；没有服务端筛选的自由文本（query）仍由前端在已载入记录内执行。
     const causalStrings=['message_id','logical_id','source_route','producer_route','status','operation_id','relation','relation_cursor'];

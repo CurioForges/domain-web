@@ -65,3 +65,13 @@ test('terminal parent status neither closes child nor changes independent period
  assert.equal(causalCardFacts({lifecycle:{status:'started',receipt_timestamp:3000}},[]).outcome,'unknown');
  assert.equal(causalCardFacts({event:'log'},[]).endedAt,undefined);
 });
+
+test('infrastructure and other lifecycle-only messages cannot spawn cards or follow-up historical queries',()=>{
+ const queryStatus=row(1,{source_domain:'kernel',component:'message',message:'message_status',causal:causal('read','e1',{event:'message_status',source_domain:'web',target:'kernel.logger',status:'completed'})});
+ const businessStatus=row(2,{causal:causal('b','e2',{event:'message_status',status:'completed',receipt_timestamp:2000})});
+ assert.equal(buildLogCards([queryStatus,businessStatus]).length,0);
+ const ordinary=row(3,{source_domain:'engines',component:'Test',message:'ordinary output',causal:causal('b','e3',{event:'log'})});
+ const [card]=buildLogCards([queryStatus,businessStatus,ordinary]);
+ assert.equal(card.messageId,'b');assert.equal(card.record.message,'ordinary output');
+ assert.equal(causalCardFacts(card.node,card.records).outcome,'completed');
+});

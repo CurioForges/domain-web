@@ -9,14 +9,19 @@ export function buildLogCards(rows,{progress=[],filters={}}={}) {
     if(seen.has(identity))continue;
     seen.add(identity);
     const id=row.causal?.message_id;
+    if(!id&&row.causal?.event&&row.causal.event!=='log')continue;
     if(!id){plain.push({key:logKey(row),record:row,records:[row],mode:'record'});continue;}
     if(!groups.has(id))groups.set(id,[]);
     groups.get(id).push(row);
   }
-  const cards=[...groups].map(([id,records])=>{
+  // A lifecycle fact may enrich a card, but cannot create a card by itself.
+  // In particular, QueryLogs observations must never trigger another QueryLogs.
+  const cards=[...groups].flatMap(([id,records])=>{
     const ordered=[...records].sort((a,b)=>b.ts-a.ts||(b.id??0)-(a.id??0));
-    const node=ordered.find(row=>row.causal?.attribution==='verified')?.causal||ordered[0].causal;
-    return {key:'message:'+id,messageId:id,node,record:ordered[0],records:ordered,mode:'record',entries:[]};
+    const ordinary=ordered.filter(row=>!row.causal?.event||row.causal.event==='log');
+    if(!ordinary.length)return [];
+    const node=ordered.find(row=>row.causal?.attribution==='verified')?.causal||ordinary[0].causal;
+    return [{key:'message:'+id,messageId:id,node,record:ordinary[0],records:ordered,mode:'record',entries:[]}];
   });
   const byId=new Map(cards.map(item=>[item.messageId,item]));
   const children=new Set();
