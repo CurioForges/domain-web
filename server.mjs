@@ -220,6 +220,9 @@ async function artifactFile(jobId,field) {
   const output=await jobOutput(jobId);
   const ref=(output?.objects||{})[field];
   if(ref?.virtual_path && ref.owner) return objectFile(ref);
+  return legacyArtifactFile(jobId,field);
+}
+async function legacyArtifactFile(jobId,field) {
   // 迁移期回落：旧任务没有对象登记，仍按域根工作目录里的 summary 路径读。
   const {base,dir}=await jobDir(jobId),summary=JSON.parse(await readFile(path.join(dir,'pipeline_summary.json'),'utf8'));
   const raw=summary?.outputs?.[field];
@@ -229,6 +232,19 @@ async function artifactFile(jobId,field) {
   if(!file.startsWith(dir+path.sep)||!file.startsWith(base+path.sep))throw Object.assign(new Error('产物路径超出任务目录'),{httpStatus:403});
   const info=await stat(file);if(!info.isFile())throw Object.assign(new Error('产物不是文件'),{httpStatus:404});
   return {file,info};
+}
+// scheduler.list/get already provide the current attempt's authoritative output.
+async function taskCardJob(job) {
+  if(job.thumbnail) return job;
+  const ref=job.output?.objects?.cover_image;
+  const thumbnail=`/api/job-artifact?job_id=${encodeURIComponent(job.job_id)}&field=cover_image`;
+  if(ref?.virtual_path && ref.owner) return {...job,thumbnail};
+  // Preserve existing legacy artifacts without a scheduler or C4 query.
+  try { await legacyArtifactFile(job.job_id,'cover_image'); return {...job,thumbnail}; }
+  catch(error) {
+    if(!['ENOENT','ENOTDIR'].includes(error.code)&&error.httpStatus!==404) throw error;
+    return job;
+  }
 }
 const server = http.createServer(async (req, res) => {
   try {
@@ -458,6 +474,16 @@ const server = http.createServer(async (req, res) => {
         accounts_error:accountsResult.status==='rejected'?accountsResult.reason?.message||String(accountsResult.reason):null,
       });
     }
+    if(req.method==='GET' && (url.pathname==='/api/component-job-card'||url.pathname==='/api/component-job-detail')){
+      const jobId=url.searchParams.get('job_id');
+      if(!validJobId(jobId))return json(res,400,{error:'无效任务 ID'});
+      const detail=url.pathname==='/api/component-job-detail';
+      const [job,inspection]=await Promise.all([
+        request('scheduler.get','Ephemeral',{}, {job_id:jobId}),
+        detail?inspectPipelineJob(jobId,url.searchParams.get('step_name')):Promise.resolve(null),
+      ]);
+      return json(res,200,{job:await taskCardJob(job.data),...(detail?{inspection:inspection.data}:{})});
+    }
     if(req.method==='GET' && url.pathname==='/api/component-data'){
       const [jobs,pipelineSnapshot]=await Promise.all([request('scheduler.list','Ephemeral'),pipelineRegistry.view()]);
       let videos=[],metadata_error=null;
@@ -466,16 +492,7 @@ const server = http.createServer(async (req, res) => {
       const requestedStepName=url.searchParams.get('step_name');
       const selected=requestedJobId||jobs.data.jobs[0]?.job_id;
       const inspection=requestedJobId?(await inspectPipelineJob(requestedJobId,requestedStepName)).data:{runs:[],checkpoints:[]};
-      const cards=await Promise.all(jobs.data.jobs.map(async job=>{
-        if(job.thumbnail)return job;
-        try{
-          await artifactFile(job.job_id,'cover_image');
-          return {...job,thumbnail:`/api/job-artifact?job_id=${encodeURIComponent(job.job_id)}&field=cover_image`};
-        }catch(error){
-          if(!['ENOENT','ENOTDIR'].includes(error.code)&&error.httpStatus!==404)throw error;
-          return job;
-        }
-      }));
+      const cards=await Promise.all(jobs.data.jobs.map(taskCardJob));
       return json(res,200,{jobs:cards,pipelines:pipelineSnapshot.pipelines,pipeline_registry:pipelineSnapshot.pipeline_registry,videos,metadata_error,inspection,selection_job_id:selected,source:{jobs:'scheduler.list',pipelines:'pipelines.pipeline_registry_update',videos:'daemons.videos'}});
     }
     if(req.method==='GET' && url.pathname==='/api/handlers'){
