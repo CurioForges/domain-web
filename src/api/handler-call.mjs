@@ -12,15 +12,15 @@ export async function post(path, data) {
 /** Invoke a formal page's owner-domain handler and wait for its matching receipt. */
 export async function invokeHandler(target, data, messageType, timeoutSeconds = 30, { waitAcrossTimeouts = false } = {}) {
   const sent = await post('/api/handler-call', { target, message_type: messageType, params: {}, data });
-  return waitForHandlerResult(sent.message_id, timeoutSeconds, { waitAcrossTimeouts });
+  return waitForHandlerResult(sent.operation_id, timeoutSeconds, { waitAcrossTimeouts });
 }
 
-export async function waitForHandlerResult(messageId, timeoutSeconds, { waitAcrossTimeouts = false } = {}) {
+export async function waitForHandlerResult(operationId, timeoutSeconds, { waitAcrossTimeouts = false } = {}) {
   try {
     while (true) {
       let result;
       try {
-        result = await post('/api/handler-result', { message_id: messageId, timeout: timeoutSeconds });
+        result = await post('/api/handler-result', { operation_id: operationId, timeout: timeoutSeconds });
       } catch (error) {
         if (waitAcrossTimeouts && error.status === 'timeout') continue;
         throw error;
@@ -32,6 +32,6 @@ export async function waitForHandlerResult(messageId, timeoutSeconds, { waitAcro
       return receipt.data;
     }
   } finally {
-    await post('/api/handler-forget', { message_id: messageId }).catch(() => {});
+    await post('/api/handler-forget', { operation_id: operationId }).catch(() => {});
   }
 }

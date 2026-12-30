@@ -16,7 +16,7 @@ async function withReceipt(receipt,run){
   const previous=globalThis.fetch,calls=[];
   globalThis.fetch=async(path,init)=>{
     const data=JSON.parse(init.body);calls.push({path,data});
-    if(path==='/api/handler-call')return{ok:true,json:async()=>({message_id:'probe-1'})};
+    if(path==='/api/handler-call')return{ok:true,json:async()=>({operation_id:'probe-1'})};
     if(path==='/api/handler-result')return{ok:true,json:async()=>({receipt})};
     if(path==='/api/handler-forget')return{ok:true,json:async()=>({forgotten:true})};
     throw new Error('unexpected request '+path);
@@ -47,9 +47,9 @@ test('waiting timeout continues on the same probe message without re-sending or 
   const previous=globalThis.fetch,calls=[];let waits=0;
   globalThis.fetch=async(path,init)=>{
     const data=JSON.parse(init.body);calls.push({path,data});
-    if(path==='/api/handler-call')return{ok:true,json:async()=>({message_id:'queued-probe'})};
+    if(path==='/api/handler-call')return{ok:true,json:async()=>({operation_id:'queued-probe'})};
     if(path==='/api/handler-forget')return{ok:true,json:async()=>({forgotten:true})};
-    assert.equal(data.message_id,'queued-probe');
+    assert.equal(data.operation_id,'queued-probe');
     if(++waits===1)return{ok:false,status:504,json:async()=>({status:'timeout',error:'still queued'})};
     return{ok:true,json:async()=>({receipt:{status:'completed',data:{ok:true,kind:'remote',source:'https://example.test/video',title:'video'}}})};
   };

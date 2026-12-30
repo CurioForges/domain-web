@@ -1,16 +1,9 @@
 $ErrorActionPreference = 'Stop'
-# web 是 Node SEA：SDK 依赖在构建时按当前版本注入，避免 lock 里写死版本
+# Web Node SEA：锁定 Koffi 通用 FFI 依赖，原生 ABI 库由匹配内核提供。
 Push-Location repo
 try {
-  $pkgPath = 'package.json'
-  $pkg = Get-Content $pkgPath -Raw | ConvertFrom-Json
-  $dep = "file:./sdk/atelier-sdk-$env:SDK_VERSION.tgz"
-  if ($pkg.dependencies.'atelier-sdk') { $pkg.dependencies.'atelier-sdk' = $dep }
-  else { $pkg.dependencies | Add-Member -Force -NotePropertyName 'atelier-sdk' -NotePropertyValue $dep }
-  [System.IO.File]::WriteAllText((Join-Path (Get-Location) $pkgPath), ($pkg | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding($false)))
-
-  npm install --no-package-lock --no-audit --no-fund
-  if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+  npm ci --ignore-scripts --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
   npm run build
   if ($LASTEXITCODE -ne 0) { throw 'npm run build failed' }
 } finally { Pop-Location }

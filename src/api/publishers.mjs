@@ -35,7 +35,7 @@ export async function invokePublisherHandler(handler, data = {}, messageType = '
     while (true) {
       let result;
       try {
-        result = await postJson('/api/handler-result', { message_id: sent.message_id, timeout: 25 });
+        result = await postJson('/api/handler-result', { operation_id: sent.operation_id, timeout: 25 });
       } catch (error) {
         if (error.httpStatus === 504 && error.status === 'timeout') continue;
         throw error;
@@ -49,7 +49,7 @@ export async function invokePublisherHandler(handler, data = {}, messageType = '
     }
   } finally {
     if (terminal) {
-      await postJson('/api/handler-forget', { message_id: sent.message_id }).catch(() => {});
+      await postJson('/api/handler-forget', { operation_id: sent.operation_id }).catch(() => {});
     }
   }
 }

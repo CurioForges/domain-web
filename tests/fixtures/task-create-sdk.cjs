@@ -1,12 +1,14 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { registerHooks } = require('node:module');
 const { pathToFileURL } = require('node:url');
 
 const fixtureUrl = pathToFileURL(__filename).href;
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === 'atelier-sdk') return { url: fixtureUrl, shortCircuit: true };
+    if (specifier === './native-client.mjs') return { url: fixtureUrl, shortCircuit: true };
     return nextResolve(specifier, context);
   },
 });
@@ -48,19 +50,16 @@ exports.AtelierDomain = class {
   queryHandlers() { return { routes: [], handlers: [] }; }
   storageQuery() { return []; }
 
-  enableFileInterception() {
-    const writeFile = fs.promises.writeFile;
-    fs.promises.writeFile = async (name, input, ...args) => {
-      if (!name.startsWith('vfs://')) return writeFile(name, input, ...args);
-      const chunks = [];
-      for await (const chunk of input) chunks.push(chunk);
-      const virtual_path = name.slice('vfs://'.length);
-      assert.match(virtual_path, /^task-sources\/[\da-f-]+\/sample-result\.mp4$/);
-      assert.deepEqual(Buffer.concat(chunks), await fs.promises.readFile('public/sample-result.mp4'));
-      const source = { owner: 'web', virtual_path };
-      this.archivedSources.push(source);
-      return source;
-    };
+  async newStagingFile() {
+    const dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'atelier-upload-test-'));
+    return path.join(dir,'fixture.part');
+  }
+  async putObject(virtual_path, staging) {
+    assert.match(virtual_path, /^task-sources\/[\da-f-]+\/sample-result\.mp4$/);
+    assert.deepEqual(await fs.promises.readFile(staging), await fs.promises.readFile('public/sample-result.mp4'));
+    await fs.promises.unlink(staging);
+    await fs.promises.rmdir(path.dirname(staging));
+    const source={owner:'web',virtual_path};this.archivedSources.push(source);return source;
   }
 
   subscribeObserver() {
@@ -86,7 +85,8 @@ exports.AtelierDomain = class {
 
   async runAsync({ onStart }) { await onStart(); }
 
-  async request(target) {
+  async request(target,type,params,data) {
+    if(target==='scheduler.submit'||target==='scheduler.retry'){const id=await this.send(target,type,params,data);const receipt=this.receipts.get(id);this.receipts.delete(id);return {...receipt,message_id:id};}
     switch (target) {
       case 'daemons.channels': return { data: [channel] };
       case 'daemons.videos': return { data: videos };
@@ -170,6 +170,9 @@ exports.AtelierDomain = class {
     return id;
   }
 
-  waitResult(id) { return this.receipts.get(id); }
-  forgetResult(id) { return this.receipts.delete(id); }
+  beginRequest(...args) {
+    const operation_id=String(++this.sequence);
+    const result=Promise.resolve(this.send(...args)).then(id=>{const receipt=this.receipts.get(id);this.receipts.delete(id);return {...receipt,message_id:id};});
+    return {operation_id,result};
+  }
 };

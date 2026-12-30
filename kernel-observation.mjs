@@ -1,5 +1,5 @@
 import {SseChannel} from './sse-channel.mjs';
-// Web presentation of native SDK facilities; no HTTP upstream or IPC implementation.
+// Web presentation of native ABI facilities; no HTTP upstream or IPC implementation.
 export class KernelObservation {
   constructor(domain, { getDomainSnapshot = () => ({domains: []}) } = {}) {
     this.domain=domain;this.channel=new SseChannel('kernel-sdk-log-stream connected');
