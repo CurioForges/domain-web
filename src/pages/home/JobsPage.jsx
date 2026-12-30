@@ -83,6 +83,7 @@ export default function JobsPage() {
   const [createError, setCreateError] = useState('');
   const [retryConfirm, setRetryConfirm] = useState(null);
   const request = useRef({ controller: null, inFlight: false });
+  const snapshotRef = useRef(null);
   const publisherAccountsRequested = useRef(false);
   const detailRequest = useRef(null);
   const createRequest = useRef(null);
@@ -119,6 +120,7 @@ export default function JobsPage() {
     try {
       const value = await requestJson('/api/component-data', { signal: controller.signal });
       if (!controller.signal.aborted) {
+        snapshotRef.current=value;
         setSnapshot(value);
         setError('');
         const hasConfiguredPublishTargets = (value.jobs || []).some(job => {
@@ -183,15 +185,72 @@ export default function JobsPage() {
       setCreateLoading(false);
       return undefined;
     }
-    refresh();
-    const timer = window.setInterval(() => refresh({ quiet: true }), 5000);
+    // Consume scheduler's committed job events through the existing business stream.
+    // Read the full snapshot only on connection/reconnection or explicit refresh.
+    const events = new EventSource('/api/events?topics=business');
+    const pending = new Map();
+    let timer = null, active = true, running = false;
+    const schedule = () => {
+      if (!active || timer !== null) return;
+      timer = window.setTimeout(() => { timer=null; void flush(); }, 180);
+    };
+    async function flush() {
+      if (!active || running || !pending.size) return;
+      if (request.current.inFlight) { schedule(); return; }
+      running=true;
+      const batch=[...pending]; pending.clear();
+      const before=snapshotRef.current;
+      try {
+        if (!before || batch.some(([id,topic])=>topic!=='scheduler/job/deleted'&&!before.jobs.some(j=>j.job_id===id))) {
+          await refresh({quiet:true});
+          return;
+        }
+        const updates=await Promise.all(batch.map(async ([id,topic])=>{
+          if(topic==='scheduler/job/deleted')return [id,null];
+          const data=await requestJson(`/api/component-job-card?job_id=${encodeURIComponent(id)}`);
+          return [id,data.job];
+        }));
+        if(!active)return;
+        // A concurrent full snapshot supersedes these reads; requeue the events.
+        if(request.current.inFlight||snapshotRef.current!==before) {
+          for(const [id,topic] of batch)if(!pending.has(id))pending.set(id,topic);
+          return;
+        }
+        const byId=new Map(updates);
+        const value={...before,jobs:before.jobs.map(job=>byId.has(job.job_id)?byId.get(job.job_id):job).filter(Boolean)};
+        snapshotRef.current=value;setSnapshot(value);setError('');
+      } catch(reason) {
+        if(active) { setError(reason.message); await refresh({quiet:true,force:true}); }
+      } finally {
+        running=false;
+        if(active&&pending.size)schedule();
+      }
+    }
+    const onBusiness=event=>{
+      try {
+        const value=JSON.parse(event.data);
+        if(value?.type==='job.changed'&&typeof value.job_id==='string'&&value.topic?.startsWith('scheduler/job/')) {
+          pending.set(value.job_id,value.topic);schedule();
+        }
+      }catch{}
+    };
+    const onOpen=()=>{if(active)void refresh({quiet:true,force:true});};
+    const onError=()=>{if(active&&!snapshotRef.current&&!request.current.inFlight)void refresh({quiet:true});};
+    const onVisible=()=>{if(active&&document.visibilityState==='visible')void refresh({quiet:true});};
+    events.addEventListener('open',onOpen);
+    events.addEventListener('error',onError);
+    events.addEventListener('business',onBusiness);
+    document.addEventListener('visibilitychange',onVisible);
+    window.addEventListener('focus',onVisible);
     return () => {
-      window.clearInterval(timer);
+      active=false;events.close();if(timer!==null)window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange',onVisible);
+      window.removeEventListener('focus',onVisible);
       request.current.controller?.abort();
       detailRequest.current?.abort();
       createRequest.current?.abort();
     };
-  }, [refresh, schedulerAvailable]);
+  }, [refresh, schedulerAvailable, schedulerInstanceId]);
 
   const pipelines = snapshot?.pipelines || [];
   const jobs = snapshot?.jobs || [];
@@ -307,9 +366,9 @@ export default function JobsPage() {
     setDetailError('');
     setDetailLoading(true);
     try {
-      const detail = await requestJson(`/api/component-data?job_id=${encodeURIComponent(job.job_id)}`, { signal: controller.signal });
+      const detail = await requestJson(`/api/component-job-detail?job_id=${encodeURIComponent(job.job_id)}`, { signal: controller.signal });
       if (!controller.signal.aborted) {
-        setSelected(detail.jobs?.find(item => item.job_id === job.job_id) || job);
+        setSelected(detail.job || job);
         setInspection(detail.inspection || { runs: [], checkpoints: [] });
       }
     } catch (reason) {

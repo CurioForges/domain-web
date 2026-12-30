@@ -19,11 +19,14 @@ const targetPublishStatus=(job,target)=>{
 };
 /** scheduler job + daemons video metadata matched by video_url; never invents cover URLs. */
 export function TaskCard({job,media={},publisherAccounts=[],pipelineLabel,onAction,onOpen,onOpenResult,canRepublish=false,canPublishDiscard=false,canDelete=false,showChannel=true,showPublishing=true,publishRoutesKnown=false,busy=false,selected=false}){
-  const [now,setNow]=useState(Date.now()/1000),[imageError,setImageError]=useState(false);
+  const [now,setNow]=useState(Date.now()/1000),[failedCovers,setFailedCovers]=useState([]);
   const [confirmPublishDiscard,setConfirmPublishDiscard]=useState(false);
   const [confirmDelete,setConfirmDelete]=useState(false);
-  const cover=job.thumbnail||media.thumbnail||job.cover_url;
-  useEffect(()=>setImageError(false),[cover]);
+  const primaryCover=job.thumbnail||media.thumbnail||job.cover_url;
+  const fallbackCover=media.thumbnail&&media.thumbnail!==primaryCover?media.thumbnail:null;
+  const cover=[primaryCover,fallbackCover].find(src=>src&&!failedCovers.includes(src));
+  const imageError=Boolean(primaryCover&&!cover);
+  useEffect(()=>setFailedCovers([]),[primaryCover,fallbackCover]);
   useEffect(()=>{if(job.status!=='running')return;setNow(Date.now()/1000);const timer=setInterval(()=>setNow(Date.now()/1000),100);return()=>clearInterval(timer);},[job.status,job.job_id]);
   const [error,setError]=useState(''),[acting,setActing]=useState(false);
   const taskError=lastErrorLine(job.error||job.error_msg);
@@ -64,7 +67,7 @@ export function TaskCard({job,media={},publisherAccounts=[],pipelineLabel,onActi
       <div className="task-card-main">
         <div className="task-cover">
           {cover && !imageError
-            ? <img src={cover} alt={title + ' · 视频封面'} loading="lazy" onError={() => setImageError(true)} />
+            ? <img src={cover} alt={title + ' · 视频封面'} loading="lazy" onError={() => setFailedCovers(old=>old.includes(cover)?old:[...old,cover])} />
             : <div className="task-cover-empty"><Icon name="image" size={25} /><span>{imageError ? '封面加载失败' : '暂无视频封面'}</span></div>}
           {sourceDuration > 0 && <span className="task-video-duration">{elapsedLabel(sourceDuration)}</span>}
         </div>

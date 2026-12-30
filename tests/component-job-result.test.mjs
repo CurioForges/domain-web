@@ -83,3 +83,24 @@ test('component job result tolerates a missing C4 object without dropping other 
   assert.equal(data.media.originalSubtitles.length, 2);
   assert.equal(data.media.waveformTracks.length, 2);
 });
+
+test('task list exposes existing cover references without per-job or object RPCs', { timeout: 15000 }, async t => {
+  const base = await startFixture(t, 'list_no_reads');
+  const response = await fetch(base + '/api/component-data');
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.jobs.length, 1);
+  assert.match(data.jobs[0].thumbnail, /field=cover_image/);
+});
+test('single task card and detail use the selected job without the full list', { timeout: 15000 }, async t => {
+  const base = await startFixture(t);
+  for (const endpoint of ['component-job-card','component-job-detail']) {
+    const response = await fetch(base + '/api/' + endpoint + '?job_id=' + jobId);
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.job.job_id, jobId);
+    assert.match(data.job.thumbnail, /field=cover_image/);
+    assert.equal(data.jobs, undefined);
+    if (endpoint.endsWith('detail')) assert.deepEqual(data.inspection,{runs:[],checkpoints:[]});
+  }
+});
