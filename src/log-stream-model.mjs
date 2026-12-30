@@ -15,35 +15,58 @@ export function buildLogCards(rows,{progress=[],filters={}}={}) {
   }
   const cards=[...groups].map(([id,records])=>{
     const ordered=[...records].sort((a,b)=>b.ts-a.ts||(b.id??0)-(a.id??0));
-    return {key:'message:'+id,messageId:id,record:ordered[0],records:ordered,mode:'record'};
+    const node=ordered.find(row=>row.causal?.attribution==='verified')?.causal||ordered[0].causal;
+    return {key:'message:'+id,messageId:id,node,record:ordered[0],records:ordered,mode:'record',entries:[]};
   });
+  const byId=new Map(cards.map(item=>[item.messageId,item]));
+  const children=new Set();
+  for(const item of cards){
+    const parent=item.node?.attribution==='verified'&&byId.get(item.node.source_message_id);
+    if(parent&&parent!==item){parent.entries.push(item);children.add(item.messageId);}
+  }
+  const matches=(card,seen=new Set())=>{
+    if(seen.has(card.key))return false;seen.add(card.key);
+    return filterLogs(card.records,filters).length||card.entries?.some(child=>matches(child,seen));
+  };
   for(const row of progress)plain.push({key:'progress:'+JSON.stringify([row.source_domain,row.key]),record:row,records:[row],mode:'progress'});
-  return [...cards,...plain].filter(card=>filterLogs(card.records,filters).length).sort((a,b)=>b.record.ts-a.record.ts);
+  return [...cards.filter(card=>!children.has(card.messageId)),...plain].filter(card=>matches(card)).sort((a,b)=>b.record.ts-a.record.ts);
 }
 
-// Project supplied structural edges only. A parent outside the page stays explicit and unplaced.
-// No sorting/guessing by time, route, component, or phase is used to attach nodes.
-export function flattenRelations(nodes){
-  const byId=new Map(nodes.map(node=>[node.message_id,node])),children=new Map(),roots=[];
-  for(const node of byId.values()){
-    const parent=node.source_message_id;
-    if(node.attribution==='verified'&&parent&&byId.has(parent)){
-      if(!children.has(parent))children.set(parent,[]);
-      children.get(parent).push(node);
-    }else roots.push(node);
+const outcomes={completed:'completed',execution_failed:'failed',contract_invalid:'failed',target_invalid:'failed',failed:'failed',cancelled:'cancelled',interrupted:'interrupted'};
+const labels={completed:'已完成',execution_failed:'执行失败',contract_invalid:'契约拒绝',target_invalid:'目标无效',failed:'已失败',cancelled:'已取消',interrupted:'已中断',sent:'已发送',received:'已接收',started:'运行中'};
+const numeric=value=>typeof value==='number'&&Number.isFinite(value);
+export function causalCardFacts(node,rows){
+  const statuses=rows.filter(row=>row.causal?.event==='message_status').map(row=>row.causal);
+  if(node?.lifecycle?.status)statuses.push(node.lifecycle);
+  if(node?.event==='submission_rejected'&&node.status)statuses.push(node);
+  const ordered=statuses.sort((a,b)=>(a.receipt_timestamp??0)-(b.receipt_timestamp??0)||(a.sequence??0)-(b.sequence??0));
+  const terminal=ordered.findLast(meta=>outcomes[meta.status]),latest=terminal||ordered.at(-1);
+  const start=ordered.find(meta=>meta.status==='sent');
+  return {outcome:outcomes[latest?.status]||'unknown',label:labels[latest?.status]||latest?.status||'状态待确认',
+    startedAt:numeric(start?.receipt_timestamp)&&(!terminal||numeric(terminal.receipt_timestamp))?start.receipt_timestamp/1000:undefined,
+    endedAt:terminal&&numeric(terminal.receipt_timestamp)?terminal.receipt_timestamp/1000:undefined};
+}
+export function projectCausalChildren(rows,children,unknownEnds=[]){
+  const periods=new Map(),loose=[];
+  for(const row of rows){
+    const id=row.causal?.period_instance;
+    if(id==null){loose.push(row);continue;}
+    const key=JSON.stringify([row.causal.kernel_instance,row.causal.producer_generation,id]);
+    if(!periods.has(key))periods.set(key,{key,instance:id,generation:row.causal.producer_generation,rows:[],children:[]});
+    periods.get(key).rows.push(row);
   }
-  const seen=new Set(),result=[];
-  const visit=(root)=>{
-    const stack=[{node:root,depth:0}];
-    while(stack.length){
-      const entry=stack.pop(),{node,depth}=entry;
-      if(seen.has(node.message_id))continue;
-      seen.add(node.message_id);
-      result.push(entry);
-      for(const child of [...(children.get(node.message_id)||[])].reverse())stack.push({node:child,depth:depth+1});
-    }
-  };
-  roots.forEach(visit);
-  for(const node of byId.values())if(!seen.has(node.message_id))visit(node);
-  return result;
+  const direct=[];
+  for(const child of children){
+    const node=child.node;
+    const matches=[...periods.values()].filter(period=>node?.attribution==='verified'&&node.source_period_instance===period.instance&&node.source_generation===period.generation);
+    if(matches.length===1)matches[0].children.push(child);else direct.push(child);
+  }
+  return {rows:loose.sort((a,b)=>b.ts-a.ts),children:direct,periods:[...periods.values()].map(period=>{
+    const start=period.rows.find(row=>row.causal.event==='period_start');
+    const end=period.rows.find(row=>['period_finish','period_interrupted'].includes(row.causal.event));
+    const record=start||end||period.rows[0],state=end?.causal.scope_status;
+    const unknown=unknownEnds.some(item=>item.message_id===record.causal.message_id&&item.period_instance===period.instance);
+    return {...period,record:{...record,phase:'',message:record.causal.period_name||record.message},startedAt: end?start?.ts:undefined,endedAt:end?.ts,
+      outcome:outcomes[state]||'unknown',label:unknown?'结束证据缺失':labels[state]||state||(start?'已观察到开始':'开始证据缺失')};
+  })};
 }

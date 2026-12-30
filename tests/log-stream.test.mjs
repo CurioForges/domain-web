@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildLogCards,flattenRelations,phaseInfo} from '../src/log-stream-model.mjs';
+import {buildLogCards,phaseInfo} from '../src/log-stream-model.mjs';
 import {phaseInfo as sharedPhaseInfo} from '../src/log-model.mjs';
 const row=(id,extra={})=>({id,ts:id,source_domain:'engines',component:'Test',message:'call text',phase:'call:start:id',level:'INFO',...extra});
 const causal=(message_id,event_id,extra={})=>({message_id,event_id,...extra});
@@ -28,19 +28,40 @@ test('progress has independent domain and key and does not decide a message term
  assert.equal(cards.filter(c=>c.mode==='progress').length,2);
  assert.equal(cards.find(c=>c.messageId==='id').outcome,undefined);
 });
-test('only verified parent edges determine relations, not timestamp, order or source',()=>{
- const nodes=[{message_id:'grandchild',source_message_id:'child',attribution:'verified'},{message_id:'root',attribution:'root',lifecycle:{status:'completed'}},{message_id:'child',source_message_id:'root',attribution:'verified',lifecycle:{status:'started'}},{message_id:'unverified',source_message_id:'root',attribution:'unverified'}];
- assert.deepEqual(flattenRelations(nodes).map(r=>[r.node.message_id,r.depth]),[['root',0],['child',1],['grandchild',2],['unverified',0]]);
- assert.equal(flattenRelations(nodes)[1].node.lifecycle.status,'started');
-});
-test('missing parent is not manufactured; next page can place existing child',()=>{
- const child={message_id:'child',source_message_id:'root',attribution:'verified',missing_parent:true};
- assert.deepEqual(flattenRelations([child]),[{node:child,depth:0}]);
- const root={message_id:'root',attribution:'root'};
- assert.deepEqual(flattenRelations([child,root]).map(x=>[x.node.message_id,x.depth]),[['root',0],['child',1]]);
+test('only verified parent edges nest, missing parents and unverified children stay visible',()=>{
+ const root=row(1,{causal:causal('r','r',{attribution:'root'})});
+ const child=row(2,{causal:causal('c','c',{attribution:'verified',source_message_id:'r'})});
+ const uncertain=row(3,{causal:causal('u','u',{attribution:'unverified',source_message_id:'r'})});
+ const missing=row(4,{causal:causal('m','m',{attribution:'verified',source_message_id:'missing'})});
+ const cards=buildLogCards([child,root,uncertain,missing]);
+ assert.equal(cards.length,3);assert.deepEqual(cards.find(card=>card.messageId==='r').entries.map(item=>item.messageId),['c']);
+ assert.ok(cards.find(card=>card.messageId==='u'));assert.ok(cards.find(card=>card.messageId==='m'));
 });
 test('filtering preserves the actual associated messages without guessing outcomes',()=>{
  const a=row(1,{causal:causal('x','e1'),message:'needle'});
  const b=row(2,{causal:causal('x','e2'),message:'else'});
  assert.equal(buildLogCards([a,b],{filters:{query:'needle'}})[0].records.length,2);
+});
+
+import {causalCardFacts,projectCausalChildren} from '../src/log-stream-model.mjs';
+test('verified parent card contains matching child and remains visible under child filter',()=>{
+ const root=row(1,{causal:causal('root','r',{attribution:'root'}),message:'parent'});
+ const child=row(2,{causal:causal('child','c',{attribution:'verified',source_message_id:'root'}),message:'child'});
+ const [card]=buildLogCards([root,child],{filters:{query:'child'}});
+ assert.equal(card.messageId,'root');assert.equal(card.entries[0].messageId,'child');
+});
+test('period association uses the kernel period identity and generation only',()=>{
+ const rows=[row(1,{causal:causal('r','1',{event:'period_start',period_instance:7,period_name:'load',producer_generation:2,kernel_instance:'k'})}),row(2,{causal:causal('r','2',{event:'period_finish',period_instance:7,scope_status:'completed',producer_generation:2,kernel_instance:'k'})}),row(3,{causal:causal('r','3',{event:'period_start',period_instance:8,producer_generation:2,kernel_instance:'k'})})];
+ const child={messageId:'c',node:{attribution:'verified',source_period_instance:7,source_generation:2}};
+ const unrelated={messageId:'u',node:{attribution:'verified',source_period_instance:7,source_generation:3}};
+ const result=projectCausalChildren(rows,[child,unrelated],[{message_id:'r',period_instance:8}]);
+ assert.equal(result.periods[0].children[0],child);assert.equal(result.children[0],unrelated);
+ assert.equal(result.periods[0].endedAt,2);assert.equal(result.periods[1].endedAt,undefined);
+ assert.equal(result.periods[1].outcome,'unknown');
+});
+test('terminal parent status neither closes child nor changes independent period status',()=>{
+ const terminal={status:'completed',receipt_timestamp:2000,sequence:9};
+ assert.equal(causalCardFacts({lifecycle:terminal},[]).outcome,'completed');
+ assert.equal(causalCardFacts({lifecycle:{status:'started',receipt_timestamp:3000}},[]).outcome,'unknown');
+ assert.equal(causalCardFacts({event:'log'},[]).endedAt,undefined);
 });

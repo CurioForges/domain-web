@@ -290,5 +290,3 @@
 .workspace:has(.log-console--workspace)>main>.log-console--workspace:not(.log-filter-panel){display:flex;flex:1 1 0;flex-direction:column;min-height:0;margin-bottom:0}
 .workspace:has(.log-console--workspace) .log-console--workspace>.log-viewport{height:auto;min-height:0;flex:1 1 0}
 
-
-.causal-node{padding:12px;border:1px solid var(--border, #aaa5);border-radius:8px;overflow-wrap:anywhere;}

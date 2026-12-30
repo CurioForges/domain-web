@@ -16,7 +16,7 @@ import {
 } from '../../library';
 import { AtelierShell } from '../../shell/AtelierShell';
 import { filterLogs, mergeLogs, updateProgress } from '../../log-model.mjs';
-import {CausalLogView} from '../../CausalLogView';
+import {CausalLogCard} from '../../CausalLogCard';
 import { buildLogCards } from '../../log-stream-model.mjs';
 import { VirtualLogList } from '../../composites/VirtualLogList';
 import '../../styles/logs.css';
@@ -56,7 +56,6 @@ function sameRows(left, right) {
 export default function LogsPage() {
     const [rows, setRows] = useState([]);
   const [progress, setProgress] = useState([]);
-  const [causalAnchor, setCausalAnchor] = useState(null);
   const [meta, setMeta] = useState(null);
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -331,7 +330,6 @@ export default function LogsPage() {
         description="查看各域持久化记录、实时事件和执行进度。"
         actions={<>
           <Button size="small" variant="ghost" onClick={loadHistory} disabled={loading}>{loading ? '读取中…' : '刷新历史'}</Button>
-          <Button size="small" variant="ghost" onClick={()=>setCausalAnchor('')}>查询因果树</Button>
           <Button size="small" variant="ghost" icon="upload" onClick={exportLogs} disabled={!cards.length}>导出当前结果</Button>
         </>}
       />
@@ -391,22 +389,12 @@ export default function LogsPage() {
           {cards.length ? (
             <div className="stack log-stream-content">
               <VirtualLogList items={cards} viewportRef={viewport} renderItem={item => (
-                <LogCard
+                item.messageId ? <CausalLogCard item={item}
                   expanded={expanded.get(item.key) ?? false}
                   onExpandedChange={value => setExpanded(previous => new Map(previous).set(item.key, value))}
-                  record={item.record}
-                  displayMode={item.mode}
-                  startedAt={item.startedAt}
-                  endedAt={item.endedAt}
-                  outcome={item.outcome}
-                  frozenAt={item.frozenAt}
-                  estimatedEnd={item.estimatedEnd}
-                  entries={item.entries}
-                  stages={item.stages}
-                  records={item.records}
-                  resolveMedia={resolveMedia}
-                  onDetails={record => setSelected(record === item.record ? { ...record, aggregated_records: item.records } : record)}
-                  onCausal={item.messageId ? ()=>setCausalAnchor(item.messageId) : undefined}
+                  resolveMedia={resolveMedia} onDetails={setSelected}
+                /> : <LogCard record={item.record} displayMode={item.mode}
+                  records={item.records} resolveMedia={resolveMedia} onDetails={setSelected}
                 />
               )} />
             </div>
@@ -424,9 +412,6 @@ export default function LogsPage() {
         </div>
       </Panel>
 
-      <Drawer open={causalAnchor!==null} onClose={()=>setCausalAnchor(null)} title="内核因果日志">
-        {causalAnchor!==null&&<CausalLogView key={causalAnchor} messageId={causalAnchor}/>}
-      </Drawer>
       <Drawer open={!!selected} onClose={() => setSelected(null)} title="原始日志记录">
         {selected && <div className="stack">
           <DetailList items={[
@@ -437,7 +422,6 @@ export default function LogsPage() {
             ['生命周期阶段', selected.phase || '—'],
             ['持久化 ID', selected.id ? `#${selected.id}` : '实时记录'],
           ]} />
-          {selected.causal?.message_id&&<Button onClick={()=>{setCausalAnchor(selected.causal.message_id);setSelected(null);}}>查询因果树</Button>}
           <h4 className="log-detail-title">JSON</h4>
           <pre className="log-detail-json">{JSON.stringify(selected, null, 2)}</pre>
         </div>}
