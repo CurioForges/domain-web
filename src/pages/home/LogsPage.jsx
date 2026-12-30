@@ -16,6 +16,7 @@ import {
 } from '../../library';
 import { AtelierShell } from '../../shell/AtelierShell';
 import { filterLogs, mergeLogs, updateProgress } from '../../log-model.mjs';
+import {CausalLogView} from '../../CausalLogView';
 import { buildLogCards } from '../../log-stream-model.mjs';
 import { VirtualLogList } from '../../composites/VirtualLogList';
 import '../../styles/logs.css';
@@ -55,7 +56,7 @@ function sameRows(left, right) {
 export default function LogsPage() {
     const [rows, setRows] = useState([]);
   const [progress, setProgress] = useState([]);
-  const [runtime, setRuntime] = useState(null);
+  const [causalAnchor, setCausalAnchor] = useState(null);
   const [meta, setMeta] = useState(null);
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -238,27 +239,6 @@ export default function LogsPage() {
     };
   }, [loadHistory, merge]);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer;
-    let controller;
-    const poll = async () => {
-      controller = new AbortController();
-      try {
-        const state = await getJson('/api/logs/state', controller.signal);
-        if (!stopped) setRuntime(previous => ({ ...state, checked_at: state.error && previous?.error ? previous.checked_at : state.checked_at }));
-      } catch (error) {
-        if (!stopped && error.name !== 'AbortError') {
-          setRuntime(previous => ({ ...previous, checked_at: previous?.checked_at ?? Date.now() / 1000, error: error.message }));
-        }
-      } finally {
-        if (!stopped) timer = setTimeout(poll, 10000);
-      }
-    };
-    poll();
-    return () => { stopped = true; clearTimeout(timer); controller?.abort(); };
-  }, []);
-
   const filtered = useMemo(
     () => filterLogs(rows, { source, level, component, query }),
     [rows, source, level, component, query],
@@ -273,8 +253,8 @@ export default function LogsPage() {
     [...rows, ...progress].map(row => row.source_domain || 'unknown'),
   )].sort(), [rows, progress]);
   const cards = useMemo(
-    () => buildLogCards(rows, { progress, runtime, filters: { source, level, component, query } }),
-    [rows, progress, runtime, source, level, component, query],
+    () => buildLogCards(rows, { progress, filters: { source, level, component, query } }),
+    [rows, progress, source, level, component, query],
   );
 
   const ensureViewportFilled = useCallback(() => {
@@ -351,6 +331,7 @@ export default function LogsPage() {
         description="查看各域持久化记录、实时事件和执行进度。"
         actions={<>
           <Button size="small" variant="ghost" onClick={loadHistory} disabled={loading}>{loading ? '读取中…' : '刷新历史'}</Button>
+          <Button size="small" variant="ghost" onClick={()=>setCausalAnchor('')}>查询因果树</Button>
           <Button size="small" variant="ghost" icon="upload" onClick={exportLogs} disabled={!cards.length}>导出当前结果</Button>
         </>}
       />
@@ -425,6 +406,7 @@ export default function LogsPage() {
                   records={item.records}
                   resolveMedia={resolveMedia}
                   onDetails={record => setSelected(record === item.record ? { ...record, aggregated_records: item.records } : record)}
+                  onCausal={item.messageId ? ()=>setCausalAnchor(item.messageId) : undefined}
                 />
               )} />
             </div>
@@ -442,6 +424,9 @@ export default function LogsPage() {
         </div>
       </Panel>
 
+      <Drawer open={causalAnchor!==null} onClose={()=>setCausalAnchor(null)} title="内核因果日志">
+        {causalAnchor!==null&&<CausalLogView key={causalAnchor} messageId={causalAnchor}/>}
+      </Drawer>
       <Drawer open={!!selected} onClose={() => setSelected(null)} title="原始日志记录">
         {selected && <div className="stack">
           <DetailList items={[
@@ -452,6 +437,7 @@ export default function LogsPage() {
             ['生命周期阶段', selected.phase || '—'],
             ['持久化 ID', selected.id ? `#${selected.id}` : '实时记录'],
           ]} />
+          {selected.causal?.message_id&&<Button onClick={()=>{setCausalAnchor(selected.causal.message_id);setSelected(null);}}>查询因果树</Button>}
           <h4 className="log-detail-title">JSON</h4>
           <pre className="log-detail-json">{JSON.stringify(selected, null, 2)}</pre>
         </div>}

@@ -26,6 +26,7 @@ function sameRecord(left,right){
   return JSON.stringify(left)===JSON.stringify(right);
 }
 function recordSignature(row){
+  if(row.causal?.event_id)return 'causal:'+row.causal.event_id;
   return JSON.stringify([row.source_domain??null,row.ts,row.level??null,row.layer??null,row.component??null,row.phase??null,row.message]);
 }
 function compareRows(left,right){

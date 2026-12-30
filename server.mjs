@@ -38,9 +38,7 @@ let latestDomainSnapshot = null;
 let assemblySnapshot = null;
 let assemblyQuery = null;
 let assemblyGeneration = 0;
-const logs = new KernelObservation(domain, {
-  getDomainSnapshot: () => latestDomainSnapshot,
-});
+const logs = new KernelObservation(domain);
 const maintenance = new MaintenanceObservation(domain);
 // 管线注册表只接收两类推送：管线域的声明（pipeline_registry_update）与内核的域状态快照。
 const pipelineRegistry = new PipelineRegistry(domain);
@@ -504,7 +502,6 @@ const server = http.createServer(async (req, res) => {
       const result=await domain.queryHandlers(options);
       return json(res,200,{...result,source:'kernel.registry',queried_at:new Date().toISOString()});
     }
-    if(req.method==='GET' && url.pathname==='/api/logs/state')return json(res,200,await logs.state());
     if(req.method==='GET' && url.pathname==='/api/logs')return json(res,200,await logs.history(url.searchParams));
     if(req.method==='GET' && url.pathname==='/api/logs/stream'){await logs.stream(req,res);return;}
     if(req.method==='POST' && url.pathname==='/api/assembly/refresh'){
