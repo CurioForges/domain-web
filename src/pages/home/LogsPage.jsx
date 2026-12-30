@@ -321,7 +321,7 @@ export default function LogsPage() {
 
   const exportLogs = () => {
     const payload = {
-      source: 'kernel.hub_logs + SDK pipe + Web SSE',
+      source: 'kernel.hub_logs + native ABI + Web SSE',
       filters: { source, level, component, query },
       history: { ...meta, loaded_records: rows.length, has_more: hasMoreHistory, next_before_id: olderCursor.current },
       records: rows,

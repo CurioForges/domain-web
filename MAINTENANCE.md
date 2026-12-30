@@ -2,7 +2,7 @@
 
 入口 `/maintenance`，在正式导航中常驻。系统总览保留业务统计；原域装配组件及其内核生命周期控制完整迁到开发维护页。
 
-依据 `/home/Architecture/atelier-kernel-process-reaping/docs/OBSERVATION_USAGE.md`，Web 只使用当前安装的官方 SDK：
+依据 `/home/Architecture/atelier-kernel-process-reaping/docs/OBSERVATION_USAGE.md`，Web 只使用当前安装的原生 ABI：
 
 | 页面能力 | SDK 与 Web 入口 |
 | --- | --- |
@@ -31,4 +31,4 @@ node --test tests/maintenance.test.mjs tests/maintenance-runtime.test.mjs tests/
 npm run build
 ```
 
-`maintenance-runtime` 使用独立临时数据库、端口和测试域，通过真实内核、官方 SDK、HTTP 和 SSE 验证消息观察、进度、遥测与通知，不修改现有业务域。
+`maintenance-runtime` 使用独立临时数据库、端口和测试域，通过真实内核、原生 ABI、HTTP 和 SSE 验证消息观察、进度、遥测与通知，不修改现有业务域。

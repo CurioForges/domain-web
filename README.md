@@ -1,6 +1,6 @@
 # Node web 域与 Atelier 组件工坊
 
-由正式 Atelier Kernel v0.1.8 管理的 Node 子进程。React 页面与内核之间通过 HTTP/SSE → 官方 Node SDK → 独立匿名管道连接。公共组件、固定 Atelier 外壳与业务页用法见 [COMPONENTS.md](COMPONENTS.md)。
+Web 由支持原生 ABI 2 的 Atelier Kernel 管理为独立 Node 域。React 页面通过 HTTP/SSE 访问 Web；Web 经 Koffi 调用匹配版本的原生 `atelier_client` 库，不实施消息传输协议。
 
 ## 启动
 
@@ -17,7 +17,7 @@ npm test
 
 `npm start` 是供内核托管的域进程入口，应由变体根目录的 `kernel_boot.json` 启动。不要在普通终端单独运行它来模拟内核连接。
 
-`ATELIER_WEB_PORT` 可覆盖域 HTTP 端口。启动脚本以 headless 模式运行内核，内置 web_ui 关闭。Web 通过官方 SDK 的 queryLogsAsync / queryProgressAsync / onLog 取得历史与实时日志；runtime.listDomains / onObservation 订阅全局消息事件。onObservation / onTelemetry / onNotify 以独立 SSE 事件类型提供给浏览器。无内核 HTTP 代理，无 8791 依赖。
+`ATELIER_CLIENT` 必须指定与内核匹配的原生 ABI 2 动态库。由内核挂载 `web`，HTTP 端口来自托管端口绑定；`ATELIER_WEB_PORT` / `ATELIER_WEB_HOST` 仅作为非托管绑定的回落。历史日志和运行态通过原生设施查询，实时事件通过原生回调转为 Web SSE。
 
 ## 运行日志
 
@@ -51,8 +51,8 @@ import './src/styles/index.css';
 
 页面内部的只读业务查询和就绪探测显式使用 Ephemeral：仍收齐四阶段回执，终态不在内核账本重复驻留。
 任务提交/取消/重试等操作保持 Durable；处理器调试控件仍尊重用户选择的 message_type，不统一覆写。
-内置基础设施查询继续优先使用 SDK，生命周期观察事件只含元信息，完整查询结果来自原 SDK 返回值。
-`/api/assembly` 原样附带 SDK runtime.query 的 ledger 驻留计数，仅作内核诊断，不包含消息载荷，也不决定域的就绪状态。
+内置基础设施查询继续优先使用 SDK，生命周期观察事件只含元信息，完整查询结果来自原生 ABI 返回值。
+`/api/assembly` 原样附带 原生 QueryRuntime 的 ledger 驻留计数，仅作内核诊断，不包含消息载荷，也不决定域的就绪状态。
 
 任务创建用的管线清单由 `pipelines` 域主动推送至 `web.pipeline_registry_update`，使用 Durable 完整快照 `{owner_epoch, revision, pipelines}`；Web 校验 Runtime 实例代际与 revision 后整体替换内存声明。当前域状态从 Kernel `DomainStateSnapshot` 缓存读取，普通设置、任务创建等 API 不为检查域状态重复查询 Runtime。Web 启动后每 30 秒只向固定上游 `pipelines.ping` 发一次 Ephemeral 探测，用于发现声明版本变化并恢复完整快照；首次就绪、实例代际/声明版本变化或探测恢复后，通过 Durable `pipelines.consumer_ready` 请求上游向当前 Web 实例重推完整快照。连续 4 次探测失败时隐藏缓存管线；Kernel Runtime 快照显示上游非 Active 时立即隐藏。Web 不查询 `task.catalog` 或扫描处理器目录。
 
@@ -63,11 +63,11 @@ import './src/styles/index.css';
 | `web.ping` | 空对象或探针数据 | `{ ok: true, domain: "web", library: "atelier-ui" }` |
 | `web.event` | `data` 为业务事件对象 | 向当前 SSE 客户端推送 `business` 事件，返回订阅数 |
 
-对外提供健康、事件流、内核探针和静态文件；`/api/handlers` 查询真实注册表，`/api/handler-call`、`/api/handler-result`、`/api/handler-forget` 支持测试控件按官方 SDK 消息 ID 调用、等待与释放结果。SSE 展示本域提交消息的回执；内核日志另走观察接口代理。
+`/api/handlers` 查询真实注册表；`/api/handler-call` 启动一次原生 ABI 操作，返回 Web 实例范围内的 `operation_id`，`/api/handler-result` 等待同一原生完成回调，`/api/handler-forget` 只释放 HTTP 等待记录。完成回执携带真实内核 `message_id`，不将本地操作 ID 冒充消息 ID。
 
 管线任务页使用通用 `GET /api/snapshot` 和白名单 `POST /api/command`（submit/cancel/retry）。任务与提交仍由 Scheduler/Task 消息处理；动态创建表单来自 Pipeline 域推送到 Web 的声明快照。
 
-RPC 请求关联、终态处理与超时清理由正式 Node SDK 0.1.8 统一负责，旧 `bridge.mjs` 已移除。协议使用专用匿名管道，stdout/stderr 独立作为诊断流；结构化日志经 `domain.logger` 上报。
+RPC 消息关联、终态、流量信用及取消由原生 ABI 客户端负责；Web 仅保留 HTTP 请求与 native completion 的本地等待关系。
 
 ## 验证
 
@@ -86,7 +86,7 @@ RPC 请求关联、终态处理与超时清理由正式 Node SDK 0.1.8 统一负
 可复用组件仍在 `src/ui/`、`src/assets/`、`src/composites/`、`src/shell/`，通过 `src/library.js` 导出。
 开发页不被 UI 索引是导航约定，不是访问鉴权。
 
-日志卡片聚合在 `src/log-stream-model.mjs`，先以来源域、组件、操作种类、操作 ID 配对，再筛选。旧无 ID 的 start/finish 仅在同域同组件同种类内按顺序配对；开始记录不在窗口内时不伪造精确耗时。批量卡片可从引擎调用审计恢复边界，原始日志保留在详情。`GET /api/logs/state` 通过 SDK 查询内核运行态，并按需读取引擎调用审计；它不实现调度、重试或消息追踪。只有实际终态才显示完成或取消；缺少结束日志而确认已退出的显示已中断，观测到的停止时间只表示耗时上界（≤），查询失败则冻结为状态待确认。
+日志卡片聚合在 `src/log-stream-model.mjs`，先以来源域、组件、操作种类、操作 ID 配对，再筛选。旧无 ID 的 start/finish 仅在同域同组件同种类内按顺序配对；开始记录不在窗口内时不伪造精确耗时。批量卡片可从引擎调用审计恢复边界，原始日志保留在详情。`GET /api/logs/state` 通过 原生 ABI 查询内核运行态，并按需读取引擎调用审计；它不实现调度、重试或消息追踪。只有实际终态才显示完成或取消；缺少结束日志而确认已退出的显示已中断，观测到的停止时间只表示耗时上界（≤），查询失败则冻结为状态待确认。
 
 批量日志使用 LogCard 进度形态（INFO 后百分比、底部贯穿进度条），按实际 completed_items/batch_size 更新；失败或取消保留已有进度，不填成 100%。聚合卡可内联展开子日志，子卡复用 LogCard；展开区限高可滚动且隐藏滚动条。卡片以域和 call_id 保持稳定身份，实时数据更新不会重置展开状态。历史批次成功可显示全部完成，缺少实际完成数的失败历史明确显示数量未知。
 
@@ -98,4 +98,4 @@ RPC 请求关联、终态处理与超时清理由正式 Node SDK 0.1.8 统一负
 
 `GET /api/events` 默认只提供连接确认与 15 秒心跳，不订阅或转发全局 Observer、Telemetry、Notify。可显式指定 `topics=receipt` 接收 ComponentProbe 的四阶段回执，或 `topics=business` 接收 web.event 的业务通知。其他内部查询/操作回执不进入广播，完整结果继续经原 HTTP 请求或 handler-result 返回。域装配未开启全局观察时计数字段为 null，页面不展示伪造的零计数。
 
-事件和日志 SSE 复用同一出口：每事件只序列化一次，无收件人不序列化；不建立待发送事件队列。单帧及待写合计上限 256 KiB，socket 拥塞或写入故障时立即断开该客户端，释放连接与定时器，不影响其他连接及 SDK 消息处理。实时副本允许缺口；浏览器 EventSource 自动重连，持久日志继续通过原历史查询读取，业务 RPC 结果与持久日志入库不受此实时出口策略影响。
+事件和日志 SSE 复用同一出口：每事件只序列化一次，无收件人不序列化；不建立待发送事件队列。单帧及待写合计上限 256 KiB，socket 拥塞或写入故障时立即断开该客户端，释放连接与定时器，不影响其他连接及 原生消息处理。实时副本允许缺口；浏览器 EventSource 自动重连，持久日志继续通过原历史查询读取，业务 RPC 结果与持久日志入库不受此实时出口策略影响。

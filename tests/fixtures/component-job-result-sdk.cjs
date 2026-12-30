@@ -6,7 +6,7 @@ const { pathToFileURL } = require('node:url');
 const fixtureUrl = pathToFileURL(__filename).href;
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === 'atelier-sdk') return { url: fixtureUrl, shortCircuit: true };
+    if (specifier === './native-client.mjs') return { url: fixtureUrl, shortCircuit: true };
     return nextResolve(specifier, context);
   },
 });
@@ -68,7 +68,6 @@ exports.AtelierDomain = class {
   onNotify() {}
   onReceipt() {}
   onTelemetry() {}
-  enableFileInterception() {}
   subscribeObserver() {}
   subscribeLogs() {}
   subscribeTelemetry() {}

@@ -4,8 +4,7 @@ Build the web domain as a Node SEA native executable.
 
 The domain repository is expected to be checked out at:
   <RepoRoot>/domains/web
-with the Node SDK at:
-  <RepoRoot>/sdk/atelier-sdk-<version>.tgz
+with dependencies installed from the lockfile. The matched ABI library is supplied by the kernel runtime.
 
 Static dist/ is shipped next to the executable.
 #>
@@ -45,15 +44,6 @@ Remove-Item (Join-Path $src 'tests') -Recurse -Force -ErrorAction SilentlyContin
 Remove-Item (Join-Path $src 'packaging') -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Junction -Path (Join-Path $src 'node_modules') -Target (Join-Path $webSrc 'node_modules') | Out-Null
 
-# SDK is loaded through a dynamic require in server.mjs. Replace it with a
-# static import in the build copy so esbuild can bundle it into the SEA.
-$server = Join-Path $src 'server.mjs'
-$text = [System.IO.File]::ReadAllText($server)
-$needle = "const { AtelierDomain } = require('atelier-sdk');"
-if (-not $text.Contains($needle)) { throw 'atelier-sdk require line not found' }
-$text = $text.Replace($needle, "import { AtelierDomain } from 'atelier-sdk';")
-[System.IO.File]::WriteAllText($server, $text, (New-Object System.Text.UTF8Encoding($false)))
-
 $bundle = Join-Path $build 'server.cjs'
 Push-Location $src
 try {
@@ -61,9 +51,6 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'esbuild failed' }
 }
 finally { Pop-Location }
-
-& $Python (Join-Path $scriptDir 'patch_web_bundle.py') $bundle
-if ($LASTEXITCODE -ne 0) { throw 'bundle path patch failed' }
 
 $seaConfig = Join-Path $build 'sea-config.json'
 $seaJson = @{
@@ -100,6 +87,10 @@ if ($LASTEXITCODE -ne 0) { throw 'postject injection failed' }
 
 Remove-Item (Join-Path $OutDir 'dist') -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $webSrc 'dist') (Join-Path $OutDir 'dist') -Recurse -Force
+$nativeModules = Join-Path $OutDir 'node_modules'
+New-Item -ItemType Directory -Path $nativeModules -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $webSrc 'node_modules/koffi') -Destination $nativeModules -Recurse -Force
+if (-not (Test-Path (Join-Path $nativeModules 'koffi/package.json'))) { throw 'Koffi native dependency missing' }
 
 # 产物守卫：没有宿主 exe 的 web 包没有意义（0.0.1 就是这么发出去的纯静态包），
 # 缺任何一个都让构建失败，而不是打出一个装不起来的包。
