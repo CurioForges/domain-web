@@ -42,3 +42,13 @@ Kernel runtime from the dual master 77ef16ed1c8c467a9c125a31f7d83346f3c82301
 - Old 8000 and RunnerMeld preview/production were not switched.
 
 Native Debian source verification and final owner review are separate.
+
+## Final acceptance and LAN preview
+
+Source commit 446e52be32aca0aa239ad0c7c9936c26e5ca6efa.
+
+- Native Debian 12 x64, Node v22.22.1: exact source archive; npm ci --prefer-offline --ignore-scripts --no-audit --no-fund; npm test 117/117; npm run build passed. Actual cross-LAN HTTP integration against the mounted Windows Web passed 1/1.
+- Separate LAN preview at 192.168.100.148:18002, verified HTTP 200 from Debian. The same real four-domain test produced 64 logs / 52 groups. Then a synthetic video_translate task was executed by four additional real native domains using the same kernel: scheduler, pipelines, engines, tools; 7 stages, 12 engine invocations, 152 ordinary logs, 70 groups, one root. HTTP and Chromium tests passed 2/2; all 70 groups expanded, all 152 raw logs visible, zero extra history queries, zero page errors.
+- Reproduction fixture uses actual ABI calls and actual kernel-generated grouping, not hand-authored group IDs. Business processing is simulated and marked DEMO. No actual media task, storage migration, production update or change to 8000 / 18000.
+- Generated language binding migration is a separate Web integration concern: existing native-client.mjs is hand-written ABI glue; no low-level binding change made by this log-card patch.
+
