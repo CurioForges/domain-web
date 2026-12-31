@@ -17,7 +17,7 @@ npm test
 
 `npm start` 是供内核托管的域进程入口，应由变体根目录的 `kernel_boot.json` 启动。不要在普通终端单独运行它来模拟内核连接。
 
-`ATELIER_CLIENT` 必须指定与内核匹配的原生 ABI 2 动态库。由内核挂载 `web`，HTTP 端口来自托管端口绑定；`ATELIER_WEB_PORT` / `ATELIER_WEB_HOST` 仅作为非托管绑定的回落。历史日志和运行态通过原生设施查询，实时事件通过原生回调转为 Web SSE。
+`ATELIER_CLIENT` 必须指定与内核匹配的原生 ABI 2 动态库。由内核挂载 `web`，HTTP 端口来自托管端口绑定；`ATELIER_WEB_PORT` / `ATELIER_WEB_HOST` 仅作为非托管绑定的回落。历史日志和运行态通过原生设施查询，实时事件通过原生回调转为 Web SSE。 Web loads the official generated `bindings/node/index.cjs` beside the matched client library. Install its declared dependency in that binding package (Node 22+); Web does not ship or maintain another FFI binding.
 
 ## 运行日志
 

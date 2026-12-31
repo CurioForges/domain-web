@@ -170,9 +170,5 @@ exports.AtelierDomain = class {
     return id;
   }
 
-  beginRequest(...args) {
-    const operation_id=String(++this.sequence);
-    const result=Promise.resolve(this.send(...args)).then(id=>{const receipt=this.receipts.get(id);this.receipts.delete(id);return {...receipt,message_id:id};});
-    return {operation_id,result};
-  }
+
 };

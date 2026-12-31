@@ -2,11 +2,13 @@ import {randomUUID} from "node:crypto";
 
 /** Retain native ABI completions across separate HTTP requests. No message correlation or replay. */
 export class HttpOperations {
-  constructor(domain) { this.domain=domain; this.epoch=randomUUID(); this.operations=new Map(); }
+  constructor(domain) { this.domain=domain; this.operations=new Map(); }
   begin(target,kind,params,data) {
-    const {operation_id:native_id,result}=this.domain.beginRequest(target,kind,params,data);
-    // Native operation IDs are client-local; prevent old browser tickets matching a restarted Web.
-    const operation_id=`${this.epoch}:${native_id}`;
+    // An HTTP ticket is Web-owned, not a native cancellation ID.
+    // Retain the single generated requestAsync promise across HTTP waits.
+    const operation_id=randomUUID();
+    const result=this.domain.request(target,kind,params,data);
+    result.catch(()=>{});
     this.operations.set(operation_id,result);
     return {operation_id,target,status:'accepted'};
   }

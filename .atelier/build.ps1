@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-# Web Node SEA：锁定 Koffi 通用 FFI 依赖，原生 ABI 库由匹配内核提供。
+# Web SEA build; runtime loads the official generated Node binding next to the matching kernel client library.
 Push-Location repo
 try {
   npm ci --ignore-scripts --no-audit --no-fund

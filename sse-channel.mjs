@@ -1,3 +1,4 @@
+import {wireJson} from './json-wire.mjs';
 // Best-effort Web streams own no pending event queue. RPC results stay on their request path.
 const MAX_FRAME_BYTES=256*1024;
 const HEADERS={'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache',Connection:'keep-alive','X-Accel-Buffering':'no'};
@@ -26,11 +27,11 @@ export class SseChannel {
     try{res.write(frame);return true;}catch{}
     this.disconnect(res);return false;
   }
-  send(res,type,data){return this.write(res,`${type?`event: ${type}\n`:''}data: ${JSON.stringify(data)}\n\n`);}
+  send(res,type,data){return this.write(res,`${type?`event: ${type}\n`:''}data: ${wireJson(data)}\n\n`);}
   publish(type,data){
     const recipients=[...this.clients].filter(([,client])=>client.topics===null||client.topics.has(type)).map(([res])=>res);
     if(!recipients.length)return 0;
-    const frame=`${type?`event: ${type}\n`:''}data: ${JSON.stringify(data)}\n\n`;
+    const frame=`${type?`event: ${type}\n`:''}data: ${wireJson(data)}\n\n`;
     let delivered=0;for(const res of recipients)if(this.write(res,frame))delivered++;
     return delivered;
   }
