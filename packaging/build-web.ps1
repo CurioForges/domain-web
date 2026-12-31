@@ -87,10 +87,7 @@ if ($LASTEXITCODE -ne 0) { throw 'postject injection failed' }
 
 Remove-Item (Join-Path $OutDir 'dist') -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $webSrc 'dist') (Join-Path $OutDir 'dist') -Recurse -Force
-$nativeModules = Join-Path $OutDir 'node_modules'
-New-Item -ItemType Directory -Path $nativeModules -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $webSrc 'node_modules/koffi') -Destination $nativeModules -Recurse -Force
-if (-not (Test-Path (Join-Path $nativeModules 'koffi/package.json'))) { throw 'Koffi native dependency missing' }
+# Native bindings and their dependency are supplied by the matched Kernel runtime.
 
 # 产物守卫：没有宿主 exe 的 web 包没有意义（0.0.1 就是这么发出去的纯静态包），
 # 缺任何一个都让构建失败，而不是打出一个装不起来的包。

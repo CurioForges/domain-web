@@ -15,8 +15,8 @@ import {
   Select,
 } from '../../library';
 import { AtelierShell } from '../../shell/AtelierShell';
-import { filterLogs, mergeLogs, updateProgress } from '../../log-model.mjs';
-import { buildLogCards } from '../../log-stream-model.mjs';
+import { mergeLogs, updateProgress } from '../../log-model.mjs';
+import { buildLogCards, isOrdinaryLog } from '../../log-stream-model.mjs';
 import { VirtualLogList } from '../../composites/VirtualLogList';
 import '../../styles/logs.css';
 
@@ -55,7 +55,6 @@ function sameRows(left, right) {
 export default function LogsPage() {
     const [rows, setRows] = useState([]);
   const [progress, setProgress] = useState([]);
-  const [runtime, setRuntime] = useState(null);
   const [meta, setMeta] = useState(null);
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -94,7 +93,7 @@ export default function LogsPage() {
   const merge = useCallback((incoming, origin) => {
     const result = mergeLogs(records.current, incoming, origin, Infinity);
     if (pausedRef.current) {
-      if (origin === 'stream') setPending(count => count + incoming.length);
+      if (origin === 'stream') setPending(count => count + incoming.filter(isOrdinaryLog).length);
       return;
     }
     setRows(previous => sameRows(previous, result.rows) ? previous : result.rows);
@@ -238,43 +237,19 @@ export default function LogsPage() {
     };
   }, [loadHistory, merge]);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer;
-    let controller;
-    const poll = async () => {
-      controller = new AbortController();
-      try {
-        const state = await getJson('/api/logs/state', controller.signal);
-        if (!stopped) setRuntime(previous => ({ ...state, checked_at: state.error && previous?.error ? previous.checked_at : state.checked_at }));
-      } catch (error) {
-        if (!stopped && error.name !== 'AbortError') {
-          setRuntime(previous => ({ ...previous, checked_at: previous?.checked_at ?? Date.now() / 1000, error: error.message }));
-        }
-      } finally {
-        if (!stopped) timer = setTimeout(poll, 10000);
-      }
-    };
-    poll();
-    return () => { stopped = true; clearTimeout(timer); controller?.abort(); };
-  }, []);
-
-  const filtered = useMemo(
-    () => filterLogs(rows, { source, level, component, query }),
-    [rows, source, level, component, query],
-  );
+  const ordinaryRows = useMemo(() => rows.filter(isOrdinaryLog), [rows]);
   const components = useMemo(() => [...new Set(
-    [...rows, ...progress]
+    [...ordinaryRows, ...progress]
       .filter(row => !source || (row.source_domain || 'unknown') === source)
       .map(row => row.component)
       .filter(Boolean),
-  )].sort(), [rows, progress, source]);
+  )].sort(), [ordinaryRows, progress, source]);
   const sources = useMemo(() => [...new Set(
-    [...rows, ...progress].map(row => row.source_domain || 'unknown'),
-  )].sort(), [rows, progress]);
+    [...ordinaryRows, ...progress].map(row => row.source_domain || 'unknown'),
+  )].sort(), [ordinaryRows, progress]);
   const cards = useMemo(
-    () => buildLogCards(rows, { progress, runtime, filters: { source, level, component, query } }),
-    [rows, progress, runtime, source, level, component, query],
+    () => buildLogCards(rows, { progress, filters: { source, level, component, query } }),
+    [rows, progress, source, level, component, query],
   );
 
   const ensureViewportFilled = useCallback(() => {
@@ -323,9 +298,9 @@ export default function LogsPage() {
     const payload = {
       source: 'kernel.hub_logs + native ABI + Web SSE',
       filters: { source, level, component, query },
-      history: { ...meta, loaded_records: rows.length, has_more: hasMoreHistory, next_before_id: olderCursor.current },
-      records: rows,
-      items: cards.map(item => ({ key: item.key, startedAt: item.startedAt, endedAt: item.endedAt, record: item.record, records: item.records, entries: item.entries })),
+      history: { ...meta, loaded_records: ordinaryRows.length, has_more: hasMoreHistory, next_before_id: olderCursor.current },
+      records: ordinaryRows,
+      items: cards.map(function exportCard(item){return {key:item.key,record:item.record,records:item.records.filter(isOrdinaryLog),entries:item.entries?.map(exportCard)};}),
     };
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
     const anchor = document.createElement('a');
@@ -378,7 +353,7 @@ export default function LogsPage() {
           </Field>
         </div>
         <div className="log-meta">
-          <span>{cards.length} 条匹配 · 缓存 {rows.length} 条{paused ? ` · 已暂停（${pending} 条待显示）` : ''}</span>
+          <span>{cards.length} 条匹配 · 缓存 {ordinaryRows.length} 条{paused ? ` · 已暂停（${pending} 条待显示）` : ''}</span>
           <Checkbox label="跟随最新" checked={followLatest} onChange={event => { setFollowLatest(event.target.checked); if (event.target.checked) scrollToLatest(); }} />
           <Button size="small" variant="ghost" onClick={togglePause}>{paused ? '继续接收' : '暂停显示'}</Button>
           <Button size="small" variant="ghost" onClick={() => { setSource(''); setLevel(''); setComponent(''); setQuery(''); }}>清除筛选</Button>
@@ -386,7 +361,7 @@ export default function LogsPage() {
       </Panel>
 
       <Panel className="log-console log-console--workspace">
-        <div className="log-list-heading"><h2>日志流</h2><div className="log-stream-status"><Badge tone={connection === 'live' ? 'success' : 'warning'}>{connection === 'live' ? '实时流已连接' : connection === 'connecting' ? '正在连接' : '断线重连中'}</Badge><span>{meta ? `已载入 ${rows.length} 条历史与实时记录` : '等待历史记录'}</span></div></div>
+        <div className="log-list-heading"><h2>日志流</h2><div className="log-stream-status"><Badge tone={connection === 'live' ? 'success' : 'warning'}>{connection === 'live' ? '实时流已连接' : connection === 'connecting' ? '正在连接' : '断线重连中'}</Badge><span>{meta ? `已载入 ${ordinaryRows.length} 条历史与实时记录` : '等待历史记录'}</span></div></div>
         {(historyError || streamError) && <div className="log-errors" role="alert">
           {historyError && <p>历史读取失败：{historyError}</p>}
           {streamError && <p>{streamError}</p>}
@@ -410,34 +385,23 @@ export default function LogsPage() {
           {cards.length ? (
             <div className="stack log-stream-content">
               <VirtualLogList items={cards} viewportRef={viewport} renderItem={item => (
-                <LogCard
+                <LogCard {...item}
                   expanded={expanded.get(item.key) ?? false}
                   onExpandedChange={value => setExpanded(previous => new Map(previous).set(item.key, value))}
-                  record={item.record}
-                  displayMode={item.mode}
-                  startedAt={item.startedAt}
-                  endedAt={item.endedAt}
-                  outcome={item.outcome}
-                  frozenAt={item.frozenAt}
-                  estimatedEnd={item.estimatedEnd}
-                  entries={item.entries}
-                  stages={item.stages}
-                  records={item.records}
-                  resolveMedia={resolveMedia}
-                  onDetails={record => setSelected(record === item.record ? { ...record, aggregated_records: item.records } : record)}
+                  resolveMedia={resolveMedia} onDetails={setSelected}
                 />
               )} />
             </div>
           ) : (
             <div className="empty">
               <Icon name="book" />
-              <b>{loading ? '正在读取内核日志' : rows.length ? '没有符合筛选条件的日志' : historyError ? '无法读取日志' : '当前窗口没有日志'}</b>
-              <p>{rows.length ? '调整筛选条件，或向下滚动读取更早记录。' : '新日志产生后会在这里显示。'}</p>
+              <b>{loading ? '正在读取内核日志' : ordinaryRows.length ? '没有符合筛选条件的日志' : historyError ? '无法读取日志' : '当前窗口没有日志'}</b>
+              <p>{ordinaryRows.length ? '调整筛选条件，或向下滚动读取更早记录。' : '新日志产生后会在这里显示。'}</p>
             </div>
           )}
         </div>
         <div className="log-bottom">
-          <span>{meta ? `已载入 ${rows.length} 条记录${loadingMore ? ' · 正在读取更早记录…' : hasMoreHistory ? ' · 向下滚动继续读取' : ' · 已到最早记录'}` : '等待历史记录'}</span>
+          <span>{meta ? `已载入 ${ordinaryRows.length} 条记录${loadingMore ? ' · 正在读取更早记录…' : hasMoreHistory ? ' · 向下滚动继续读取' : ' · 已到最早记录'}` : '等待历史记录'}</span>
           <span>{updatedAt ? `上次同步 ${formatDate(updatedAt)}` : '等待同步'}</span>
         </div>
       </Panel>

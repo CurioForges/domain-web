@@ -17,7 +17,7 @@ npm test
 
 `npm start` 是供内核托管的域进程入口，应由变体根目录的 `kernel_boot.json` 启动。不要在普通终端单独运行它来模拟内核连接。
 
-`ATELIER_CLIENT` 必须指定与内核匹配的原生 ABI 2 动态库。由内核挂载 `web`，HTTP 端口来自托管端口绑定；`ATELIER_WEB_PORT` / `ATELIER_WEB_HOST` 仅作为非托管绑定的回落。历史日志和运行态通过原生设施查询，实时事件通过原生回调转为 Web SSE。
+`ATELIER_CLIENT` 必须指定与内核匹配的原生 ABI 2 动态库。由内核挂载 `web`，HTTP 端口来自托管端口绑定；`ATELIER_WEB_PORT` / `ATELIER_WEB_HOST` 仅作为非托管绑定的回落。历史日志和运行态通过原生设施查询，实时事件通过原生回调转为 Web SSE。 Web loads the official generated `bindings/node/index.cjs` beside the matched client library. Install its declared dependency in that binding package (Node 22+); Web does not ship or maintain another FFI binding.
 
 ## 运行日志
 
@@ -86,7 +86,7 @@ RPC 消息关联、终态、流量信用及取消由原生 ABI 客户端负责�
 可复用组件仍在 `src/ui/`、`src/assets/`、`src/composites/`、`src/shell/`，通过 `src/library.js` 导出。
 开发页不被 UI 索引是导航约定，不是访问鉴权。
 
-日志卡片聚合在 `src/log-stream-model.mjs`，先以来源域、组件、操作种类、操作 ID 配对，再筛选。旧无 ID 的 start/finish 仅在同域同组件同种类内按顺序配对；开始记录不在窗口内时不伪造精确耗时。批量卡片可从引擎调用审计恢复边界，原始日志保留在详情。`GET /api/logs/state` 通过 原生 ABI 查询内核运行态，并按需读取引擎调用审计；它不实现调度、重试或消息追踪。只有实际终态才显示完成或取消；缺少结束日志而确认已退出的显示已中断，观测到的停止时间只表示耗时上界（≤），查询失败则冻结为状态待确认。
+日志卡片由内核实际输出的 causal.group_id 聚合，按 parent_group_id 连接父子；只消费普通日志历史及实时流，不按消息 ID、phase、时间或域名推导关系。卡片展开直接展示当前已载入的真实日志和子卡，不发起关系或单卡查询；未载入父组的记录暂时独立展示。实时进度保持独立，不从日志推导消息完成或耗时。
 
 批量日志使用 LogCard 进度形态（INFO 后百分比、底部贯穿进度条），按实际 completed_items/batch_size 更新；失败或取消保留已有进度，不填成 100%。聚合卡可内联展开子日志，子卡复用 LogCard；展开区限高可滚动且隐藏滚动条。卡片以域和 call_id 保持稳定身份，实时数据更新不会重置展开状态。历史批次成功可显示全部完成，缺少实际完成数的失败历史明确显示数量未知。
 

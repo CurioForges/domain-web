@@ -1,39 +1,14 @@
 import {SseChannel} from './sse-channel.mjs';
 // Web presentation of native ABI facilities; no HTTP upstream or IPC implementation.
 export class KernelObservation {
-  constructor(domain, { getDomainSnapshot = () => ({domains: []}) } = {}) {
-    this.domain=domain;this.channel=new SseChannel('kernel-sdk-log-stream connected');
-    this.getDomainSnapshot=getDomainSnapshot;
-    this.auditInstanceId=null;this.auditAttemptInstanceId=null;this.auditAttemptAt=0;this.auditError=null;this.executions=null;
+  constructor(domain) {
+    this.domain=domain;this.channel=new SseChannel('kernel-log-stream connected');
     domain.onLog(record=>this.publish(record));
   }
   publish(record) {
+    // Historical structural observations are not business log records.
+    if(!record?.ephemeral&&record?.causal?.event&&record.causal.event!=='log')return;
     this.channel.publish('',record);
-  }
-  async state() {
-    const snapshot=await this.getDomainSnapshot();
-    if(!snapshot||!Array.isArray(snapshot.domains))return {invocations:this.audit||[],domains:[],engines:null,error:'尚未收到内核域状态快照',checked_at:Date.now()/1000};
-    const engines=snapshot.domains.find(d=>d.domain_id==='engines');
-    const engineActive=String(engines?.status).toLowerCase()==='active';
-    const now=Date.now();
-    if(engineActive&&(this.auditAttemptInstanceId!==engines.instance_id||!this.auditAttemptAt||now-this.auditAttemptAt>15000)){
-      this.auditAttemptInstanceId=engines.instance_id;
-      this.auditAttemptAt=now;
-      try{
-        const inspected=(await this.domain.request('engines.inspect','Ephemeral',{}, {log_state:true})).data;
-        this.audit=inspected.invocations;
-        // 在途调用的实时计数来自域内存状态;审计记录只在存盘点落库,不能用它显示进度。
-        this.executions=inspected.executions||null;
-        this.auditAt=now;
-        this.auditInstanceId=engines.instance_id;
-        this.auditError=null;
-      }catch(failure){this.auditError=failure.message;}
-    }
-    if(!engineActive)this.auditError=null;
-    const invocations=this.audit||[];
-    const executions=this.executions??invocations.filter(item=>['queued','running'].includes(String(item.status).toLowerCase()));
-    const engineState=engineActive?{active_calls:executions.length,executions}:null;
-    return {invocations,domains:snapshot.domains.map(d=>({domain_id:d.domain_id,status:d.status,instance_id:d.instance_id})),engines:engineState,error:this.auditError,checked_at:now/1000};
   }
   async history(searchParams) {
     // 支持的筛选与内核 QueryLogs 对齐；没有服务端筛选的自由文本（query）仍由前端在已载入记录内执行。
@@ -74,7 +49,7 @@ export class KernelObservation {
       this.domain.queryProgress(),
     ]);
     const filters=Object.fromEntries(Object.entries(query).filter(([key])=>!['limit','before_id'].includes(key)));
-    return {logs:history.logs,active_progress:progress.progress,meta:{source:'kernel.hub_logs',transport:'sdk',limit,total:history.total,loaded:history.logs.length,has_more:history.has_more,next_before_id:history.next_before_id,filters}};
+    return {logs:history.logs,active_progress:progress.progress,meta:{source:'kernel.hub_logs',transport:'native_abi',limit,total:history.total,loaded:history.logs.length,has_more:history.has_more,next_before_id:history.next_before_id,filters}};
   }
 
   async stream(req,res) {

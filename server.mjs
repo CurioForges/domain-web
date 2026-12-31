@@ -7,6 +7,7 @@ import { isSea } from 'node:sea';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { AtelierDomain } from './native-client.mjs';
+import {wireJson} from './json-wire.mjs';
 import { HttpOperations } from './http-operations.mjs';
 import { KernelObservation } from './kernel-observation.mjs';
 import { MaintenanceObservation } from './maintenance-observation.mjs';
@@ -38,9 +39,7 @@ let latestDomainSnapshot = null;
 let assemblySnapshot = null;
 let assemblyQuery = null;
 let assemblyGeneration = 0;
-const logs = new KernelObservation(domain, {
-  getDomainSnapshot: () => latestDomainSnapshot,
-});
+const logs = new KernelObservation(domain);
 const maintenance = new MaintenanceObservation(domain);
 // 管线注册表只接收两类推送：管线域的声明（pipeline_registry_update）与内核的域状态快照。
 const pipelineRegistry = new PipelineRegistry(domain);
@@ -63,7 +62,7 @@ function inspectPipelineJob(jobId, stepName) {
   if (typeof stepName === 'string' && stepName.trim()) data.step_name = stepName.trim();
   return request('pipelines.inspect', 'Ephemeral', {}, data);
 }
-const json = (res, code, data) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
+const json = (res, code, data) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(wireJson(data)); };
 domain.handler('ping', msg => { if(msg.message_type==='ComponentProbe')domain.logger.info(`内核探针完成 message_id=${msg.message_id}`,{layer:'WEB',component:'SDK'});return { ok: true, domain: 'web', library: 'atelier-ui' }; }, webContracts.ping);
 domain.handler('event', msg => { /** 将域业务事件转发给已连接的浏览器 SSE 客户端，返回投递连接数。 */ return { delivered: events.publish('business',msg.data) }; }, webContracts.event);
 domain.handler('settings_register', async msg => {
@@ -504,7 +503,6 @@ const server = http.createServer(async (req, res) => {
       const result=await domain.queryHandlers(options);
       return json(res,200,{...result,source:'kernel.registry',queried_at:new Date().toISOString()});
     }
-    if(req.method==='GET' && url.pathname==='/api/logs/state')return json(res,200,await logs.state());
     if(req.method==='GET' && url.pathname==='/api/logs')return json(res,200,await logs.history(url.searchParams));
     if(req.method==='GET' && url.pathname==='/api/logs/stream'){await logs.stream(req,res);return;}
     if(req.method==='POST' && url.pathname==='/api/assembly/refresh'){

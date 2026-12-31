@@ -12,8 +12,7 @@
   },
   "dependencies": {
     "react": "19.2.4",
-    "react-dom": "19.2.4",
-    "koffi": "2.16.4"
+    "react-dom": "19.2.4"
   },
   "devDependencies": {
     "playwright-core": "1.66.1",
