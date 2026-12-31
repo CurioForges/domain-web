@@ -6,17 +6,13 @@ export class KernelObservation {
     domain.onLog(record=>this.publish(record));
   }
   publish(record) {
-    // These are this view's own infrastructure read observations, not entries
-    // in its ordinary log feed. They remain queryable from the kernel.
-    const c=record?.causal;
-    if(c?.source_domain==='web'&&c.target==='kernel.logger'&&c.event!=='log')return;
+    // Historical structural observations are not business log records.
+    if(!record?.ephemeral&&record?.causal?.event&&record.causal.event!=='log')return;
     this.channel.publish('',record);
   }
   async history(searchParams) {
     // 支持的筛选与内核 QueryLogs 对齐；没有服务端筛选的自由文本（query）仍由前端在已载入记录内执行。
-    const causalStrings=['message_id','logical_id','source_route','producer_route','status','operation_id','relation','relation_cursor'];
-    const causalInts=['period_instance','source_generation','producer_generation','execution_generation'];
-    const supported=new Set(['limit','before_id','level','layer','component','phase','source_domain','since_ts','until_ts','keyword',...causalStrings,...causalInts]);
+    const supported=new Set(['limit','before_id','level','layer','component','phase','source_domain','since_ts','keyword']);
     const unknown=[...searchParams.keys()].filter(key=>!supported.has(key));
     if(unknown.length)throw Object.assign(new Error(`日志端点不支持参数：${unknown.join('、')}；支持 ${[...supported].join('、')}`),{httpStatus:400});
     const limit=Number(searchParams.get('limit')||200);
@@ -48,25 +44,6 @@ export class KernelObservation {
       if(!Number.isFinite(sinceTs)||sinceTs<0)throw Object.assign(new Error('since_ts 必须是非负数字（秒）'),{httpStatus:400});
       query.since_ts=sinceTs;
     }
-    // The kernel owns validation and relation cursor semantics. Preserve cursor and evidence verbatim.
-    for(const key of causalStrings){
-      const value=searchParams.get(key);
-      if(value!==null)query[key]=value;
-    }
-    for(const key of causalInts){
-      const value=searchParams.get(key);
-      if(value===null)continue;
-      const integer=Number(value);
-      if(!Number.isSafeInteger(integer)||integer<1)throw Object.assign(new Error('Invalid '+key),{httpStatus:400});
-      query[key]=integer;
-    }
-    if(searchParams.has('until_ts')){
-      const ts=Number(searchParams.get('until_ts'));
-      if(!Number.isFinite(ts))throw Object.assign(new Error('Invalid until_ts'),{httpStatus:400});
-      query.until_ts=ts;
-    }
-    if(causalStrings.some(key=>key in query)||causalInts.some(key=>key in query)||'until_ts' in query)
-      return this.domain.queryLogs(query);
     const [history,progress]=await Promise.all([
       this.domain.queryLogs(query),
       this.domain.queryProgress(),

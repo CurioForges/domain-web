@@ -60,19 +60,16 @@ test('history validates filter values', async () => {
 });
 
 
-test('causal relation returns authoritative page and opaque continuation without querying progress',async()=>{
- const pages={nodes:[{message_id:'a',attribution:'root',lifecycle:{status:'completed'}}],has_more:true,next_relation_cursor:'opaque+=',evidence_incomplete:true,records_missed:2};
- const calls=[];
- const observation=new KernelObservation({onLog(){},queryLogs:async q=>{calls.push(q);return pages;},queryProgress(){throw Error('not a progress query');}});
- const actual=await observation.history(params('message_id=a&relation=subtree&relation_cursor=opaque%2B%3D&limit=5'));
- assert.deepEqual(calls,[{limit:5,message_id:'a',relation:'subtree',relation_cursor:'opaque+='}]);
- assert.deepEqual(actual,pages);
+test('removed relation selectors are not accepted or forwarded',async()=>{
+ const {observation,calls}=setup();
+ await assert.rejects(observation.history(params('message_id=a&relation=subtree')),e=>e.httpStatus===400);
+ await assert.rejects(observation.history(params('relation_cursor=opaque')),e=>e.httpStatus===400);
+ assert.deepEqual(calls,[]);
 });
 
-test('causal timeline preserves periods, query selectors and missing evidence',async()=>{
- const page={logs:[{id:7,causal:{message_id:'a',event:'period_start',period_instance:12}}],period_ends_unknown:[{message_id:'a',period_instance:12}],records_missed:1,coverage:'observed',has_more:false};
- const calls=[];
- const observation=new KernelObservation({onLog(){},queryLogs:async q=>{calls.push(q);return page;},queryProgress(){throw Error('not a progress query');}});
- assert.deepEqual(await observation.history(params('message_id=a&period_instance=12&before_id=8&source_generation=2')),page);
- assert.deepEqual(calls,[{limit:200,before_id:8,message_id:'a',period_instance:12,source_generation:2}]);
+test('ordinary history retains the raw causal fields without another query',async()=>{
+ const raw={id:7,causal:{event:'log',group_id:'k:7',parent_group_id:'k:3',period_id:'p',source_message_id:'sender'}};
+ const {observation,calls}=setup({logs:[raw]});
+ const page=await observation.history(params('before_id=8'));
+ assert.deepEqual(page.logs,[raw]);assert.deepEqual(calls,[{limit:200,before_id:8}]);
 });

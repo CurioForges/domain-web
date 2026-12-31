@@ -1,26 +1,44 @@
-# Native causal log cards (#4)
+# Native causal log cards (PR #5)
 
-Implementation commits 7acf7edbec81b3dedd2b3edb9733c9f47b953155 and 5a94b63077792881f10fa198bcfae60999bc9461 supersede the initial separate query view at 56d175a. Based on the synchronized Web ABI2 mainline (GitHub f5f1072, Gitea 23dc766, identical source tree).
+The current view consumes the kernel's real log output contract (#114 and #118).
+The original expandable card interaction is retained, without a second tree panel.
 
-- Owner correction: the original log card is the interaction surface; the relationship tree must not be a separate query form or drawer. The original expandable card is retained. A message card presents its own logs, actual direct children and kernel period cards inside the same expansion; children expand in turn. A raw record drawer still shows raw record details only.
-- The existing feed groups ordinary records by actual message_id, and nests observed parent-child links only when both IDs and verified source_message_id evidence are present. Unassociated records stay visible, and progress stays independent. A lifecycle fact augments an existing ordinary-log card, never creates a card by itself. No automatic per-mounted-card summary query; expanding one requests its direct relationships and individual evidence separately with independent paging. Period grouping uses explicit period identity/generation and source_period_instance; no message text or timestamp/FIFO relationship inference. Unknown period ends and missing relationship evidence remain explicit. No log-specific engine-state polling.
-- Windows x64 Node 24.13.0 npm test 121/121; npm run build passed. The native SEA candidate was rolled only into existing Web preview 18000; all four real mounted tests passed: node --test tests/causal-logs-runtime.integration.mjs tests/causal-logs.browser.mjs tests/runtime.integration.mjs tests/logs-runtime.integration.mjs. Actual Chrome test searched an ordinary real Cluster event, expanded its parent card, expanded its real nested child, and showed detailed records; zero standalone query buttons, zero page errors. No new kernel or production owner domains were started.
-- Native Debian x64 Node 22.22.1: exact source archive, npm ci --prefer-offline --ignore-scripts --no-audit --no-fund, npm test 121/121 and npm run build passed. Three actual cross-LAN HTTP integration tests passed against mounted Windows preview. Native Linux Web deployment, official release, final C4 and actual media-owner integration not performed.
-- 8000, 8796, 18000 all returned HTTP 200 after rolling only the preview. The separate query view from the initial patch was removed. Preview is available for owner interaction review; PR stays draft until aligned.
-- Verification variables ATELIER_WEB_TEST_URL (mounted preview), ATELIER_CAUSAL_ANCHOR (real multi-message anchor with an ordinary log), ATELIER_TEST_CHROMIUM (browser path). No simulated business results.
+- One `causal.group_id` is one group. The sole parent edge is `parent_group_id`.
+  `period_id`, `parent_period_id`, `message_id` and `source_message_id` remain
+  unmodified raw evidence; none is substituted for the group edge. A period
+  can generate multiple groups when its authoritative parent changes.
+- Ordinary history and SSE feed the same presentation. Structural receipt,
+  submission and handler/period events do not appear as log content, nor
+  do they create placeholder cards. Ungrouped ordinary logs stay visible.
+- Expanding a group displays its real records and loaded child groups, newest
+  first. Missing parents remain independent until normal paging imports them.
+  There is no recursive relation query, per-card detail query, status inference,
+  phase/text pairing, or log-specific engine-state polling. Native progress is
+  independent. No duplicate causal projection is maintained.
+- Historical and live copies of the same kernel event are deduplicated by
+  event ID; different genuine outputs with identical text remain separate.
+- The former relation HTTP selectors, standalone causal component, timeline
+  projection, and lifecycle event view were removed. Actual record details
+  still show the unmodified raw structured JSON.
 
+## Verified on Windows x64
 
-## Actual feedback-loop correction, 17:48–17:51 Beijing
+Kernel runtime from the dual master 77ef16ed1c8c467a9c125a31f7d83346f3c82301
+(source runtime same as aa443ab; SHA256
+335c82b728ba9228af6b09dacc2496856c170bee2f9aa5d3d91c1123d3df0089).
 
-The prior per-mounted-card subtree(limit=1) query was defective: its own kernel Logger lifecycle appeared in the live feed, created a new card, and triggered the same query again. The native kernel did what its contract says. Fix at the Web presentation owner: only ordinary log evidence anchors feed cards, keep actual structured facts as enrichment, remove automatic per-card summary queries, and exclude this Web view's own Logger query lifecycle from the live presentation stream (persisted facts remain queryable). No kernel or RunnerMeld code changes.
+- npm test: 117 passed, zero failures; npm run build passed.
+- Actual earlier kernel T01–T08 raw 146 records, 100 groups, 91 edges; T09
+  raw 64 records, 52 groups, 51 edges. Projection matched every group edge
+  and retained every actual event exactly once.
+- New independent kernel instance with real A/B/C/D handlers and this Web
+  domain at localhost:18001 generated 64 T09 logs / 52 groups. Mounted
+  HTTP and Chromium tests plus real probe history/SSE integration passed
+  3/3. Chromium expanded all 52 groups, saw all 64 raw records, 0 additional
+  history requests on expansion, 0 page errors.
+- First fixture launch lacked demo.py; copied the missing fixture dependency
+  into a second independent directory and reran successfully. No kernel or
+  production business domain code was modified.
+- Old 8000 and RunnerMeld preview/production were not switched.
 
-Observed three equal 15-second windows using real headless Chrome, and separately read kernel QueryLogs status=sent by exact source/target and time bounds with cursor pagination. Before fix: baseline 1,364 total/1,260 web→kernel.logger (existing user browser may be open); open logs without interaction 993 total/894 web→kernel.logger, 709 browser subtree HTTP requests; expand and scroll 268 total/171 web→kernel.logger. After fix: baseline 154 total/0 web→kernel.logger; open logs without interaction 116 total/5 web→kernel.logger, zero browser subtree requests; expand and scroll 115 total/4 web→kernel.logger. No browser page errors; the comparison is an observed short window with other shared-domain activity, not an isolated throughput benchmark. Actual completed provider_cnb→cluster.register_provider card had Sent 1798624217788 ms and Completed 1798624217805 ms; historical collapsed status explicitly unknown, expansion displayed completed with 0.02 seconds (17 ms rounded). Continuous in-flight status and all UI paging branches are not yet fully validated.
-
-The other domains still produce ordinary baseline traffic. Provider base reads ready/creating/starting resources independently every 3 seconds in idle observation, and Cluster recovery has a 5-second tick. Real Cluster durable storage contains five old closed Azure allocations with cleanup_pending=true; their provider records are released/never_started/cleanup=pending, diagnostic runner_cleanup_unverified, finished Dec 13–20 UTC. Separate RunnerMeld diagnosis only, no changes to those records, processes or contracts.
-
-
-## Owner's explicit log/event separation, 17:56–18:00 Beijing
-
-Implementation commit 0ba33571fcc22425cc25b6a7bc3814b6f6efb30d fixes the remaining display defect. Both collapsed and expanded content require ordinary log evidence. Synthetic submission/receipt/handler rows are metadata only, used for relationships, status and duration. Empty periods and event-only child calls are not log cards. Period groups may have a title from their actual period name only when they contain an ordinary log or an actual ordinary-log child. Known children are from the loaded ordinary-log window; relation pages enrich their verified metadata, never generate fake child records. Raw detail, filters, counters and log export classify ordinary logs separately. Full causal facts remain queryable from the kernel; no changes to kernel recording. Historical status not in the loaded evidence is explicitly unknown until expansion.
-
-Exact screenshot record #368165 (Cluster accepted Gitea workflow_job webhook) was retrieved from genuine history. Its six child messages (five kernel.storage, one kernel.notify) each had seven structural observations and zero ordinary logs. Root had one ordinary log. Browser against mounted 18000 preview instance 27 expanded that same card and found exactly one genuine log, zero event-only child cards, zero raw lifecycle labels or standalone query buttons, and zero JS errors. API relation pagination and raw detail remained intact: 7 nodes over 2 pages. Windows and native Debian source tests 122/122 each; builds and mounted API/Chrome 4/4, Debian LAN API 3/3 passed; 8000/8796/18000 HTTP 200. The original 8000 and other domains unchanged. Draft pending owner confirmation.
+Native Debian source verification and final owner review are separate.

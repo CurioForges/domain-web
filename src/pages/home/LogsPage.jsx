@@ -16,7 +16,6 @@ import {
 } from '../../library';
 import { AtelierShell } from '../../shell/AtelierShell';
 import { mergeLogs, updateProgress } from '../../log-model.mjs';
-import {CausalLogCard} from '../../CausalLogCard';
 import { buildLogCards, isOrdinaryLog } from '../../log-stream-model.mjs';
 import { VirtualLogList } from '../../composites/VirtualLogList';
 import '../../styles/logs.css';
@@ -386,12 +385,10 @@ export default function LogsPage() {
           {cards.length ? (
             <div className="stack log-stream-content">
               <VirtualLogList items={cards} viewportRef={viewport} renderItem={item => (
-                item.messageId ? <CausalLogCard item={item}
+                <LogCard {...item}
                   expanded={expanded.get(item.key) ?? false}
                   onExpandedChange={value => setExpanded(previous => new Map(previous).set(item.key, value))}
                   resolveMedia={resolveMedia} onDetails={setSelected}
-                /> : <LogCard record={item.record} displayMode={item.mode}
-                  records={item.records} resolveMedia={resolveMedia} onDetails={setSelected}
                 />
               )} />
             </div>

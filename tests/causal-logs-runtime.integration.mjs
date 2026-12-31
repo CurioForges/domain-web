@@ -1,19 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const base=process.env.ATELIER_WEB_TEST_URL;
-const anchor=process.env.ATELIER_CAUSAL_ANCHOR;
-test('real mounted Web preserves causal relation cursor and separately reads node evidence',{skip:!base||!anchor,timeout:20000},async()=>{
- const query=async p=>{const r=await fetch(base+'/api/logs?'+new URLSearchParams(p));assert.equal(r.status,200);return r.json();};
- const nodes=new Map();let cursor=null,hasMore=true,pages=0;
- while(hasMore){
-   const page=await query({message_id:anchor,relation:'subtree',limit:'5',...(cursor?{relation_cursor:cursor}:{})});
-   assert.equal(page.coverage,'observed');
-   for(const n of page.nodes){assert.ok(!nodes.has(n.message_id));nodes.set(n.message_id,n);}
-   hasMore=page.has_more;cursor=page.next_relation_cursor;assert.ok(!hasMore||cursor);assert.ok(++pages<100);
- }
- assert.ok(nodes.has(anchor));assert.ok(nodes.size>1);assert.ok([...nodes.values()].some(n=>n.source_message_id&&n.attribution==='verified'));
- const detail=await query({message_id:anchor,limit:'5'});
- assert.equal(detail.coverage,'observed');assert.ok(detail.logs.every(r=>r.causal?.message_id===anchor));assert.ok(detail.logs.some(r=>r.causal.event==='message_status'));
- if(detail.has_more){const more=await query({message_id:anchor,limit:'5',before_id:String(detail.next_before_id)});assert.ok(more.logs.every(r=>r.id<detail.next_before_id));}
- console.log(JSON.stringify({pages,nodes:nodes.size,detail:detail.logs.length}));
+import {buildLogCards} from '../src/log-stream-model.mjs';
+const base=process.env.ATELIER_WEB_TEST_URL,keyword=process.env.ATELIER_CAUSAL_KEYWORD;
+test('mounted Web reads actual ordinary logs and projects only kernel group relationships',{skip:!base||!keyword},async()=>{
+ const page=await fetch(base+'/api/logs?'+new URLSearchParams({keyword,limit:'200'}));
+ assert.equal(page.status,200);const {logs}=await page.json();
+ assert.ok(logs.length>0);assert.ok(logs.every(r=>r.causal?.event==='log'&&r.causal.group_id));
+ assert.equal((await fetch(base+'/api/logs?relation=children')).status,400);
+ const projected=new Map(),rows=[];
+ const visit=(card,parent=null)=>{
+   assert.ok(!projected.has(card.groupId));projected.set(card.groupId,parent);
+   for(const entry of card.entries){
+     if(entry.groupId)visit(entry,card.groupId);
+     else rows.push(entry.record.causal.event_id);
+   }
+ };
+ buildLogCards(logs).forEach(c=>visit(c));
+ assert.equal(rows.length,logs.length);assert.equal(new Set(rows).size,logs.length);
+ for(const row of logs)assert.equal(projected.get(row.causal.group_id),row.causal.parent_group_id);
+ console.log(JSON.stringify({actualLogs:logs.length,groups:projected.size,roots:[...projected.values()].filter(p=>p==null).length}));
 });
